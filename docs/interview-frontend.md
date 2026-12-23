@@ -85,7 +85,7 @@ A store with `useSyncExternalStore` for the quota, read in distant places and
 changed from outside React.
 
 **How would you make it faster?**
-Measure first. First load is about 140 kB of gzipped JavaScript. The Auth0 SDK
+Measure first. First load is about 145 kB of gzipped JavaScript. The Auth0 SDK
 is 54 kB of that, so I would load it later, then split the four languages, then
 look at hydration to stop prerendered content flashing.
 

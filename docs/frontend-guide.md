@@ -14,7 +14,7 @@ bugs and their fixes, which make the best interview stories. Answer each questio
 
 ## The frontend in seven sentences
 
-1. It is a client-rendered React 18 app: Vite, React Router 6, plain CSS, and
+1. It is a client-rendered React 18 app: Vite, React Router 7, plain CSS, and
    no state, data-fetching, i18n or component library.
 2. The URL says which word is shown; everything else is derived from it.
 3. Hooks own state, `src/api/` owns the network, components render.
@@ -312,14 +312,14 @@ Production build, gzipped:
 
 | Chunk | Size | Loaded |
 |---|---:|---|
-| `react` (React, DOM, Router) | 51.8 kB | always |
-| `auth` (Auth0 SDK) | 54.0 kB | always |
-| `index` (app code, 4 languages) | 34.2 kB | always |
+| `react` (React, DOM, Router) | 56.7 kB | always |
+| `auth` (Auth0 SDK) | 53.7 kB | always |
+| `index` (app code, 4 languages) | 34.1 kB | always |
 | CSS | 4.9 kB | always |
-| `admin` | 20.0 kB | only on `/admin` |
+| `admin` | 19.7 kB | only on `/admin` |
 
-First load is about 140 kB of JavaScript, and the largest piece is the login
-SDK, which anonymous visitors do not need straight away.
+First load is about 145 kB of JavaScript. More than a third is the login SDK,
+which anonymous visitors do not need straight away.
 
 - **Vendor chunks** keep their hash when only app code changes, so returning
   visitors download less. nginx caches hashed files for a year.

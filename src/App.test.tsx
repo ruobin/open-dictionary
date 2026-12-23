@@ -4,7 +4,7 @@ import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from 'r
 import { expect, it, vi } from 'vitest'
 import App from './App'
 import { I18nProvider } from './i18n/I18nContext'
-import { json, setupBrowser, sleep } from './testUtils'
+import { auth0, json, setupBrowser, sleep } from './testUtils'
 
 vi.mock('@auth0/auth0-react', async () => {
   const { auth0 } = await import('./testUtils')
@@ -70,4 +70,12 @@ it('shows a not-found page for an unknown URL', () => {
   setupBrowser(() => json(null))
   renderApp('/nope')
   expect(screen.getByRole('heading', { name: 'Page not found' })).toBeTruthy()
+})
+
+it('renders nested admin routes for a signed-in user', async () => {
+  setupBrowser((path) => (path.includes('/entries') ? json({ entries: [], hasMore: false }) : json({ status: 'disabled' })))
+  Object.assign(auth0, { isAuthenticated: true, user: { sub: 'u1' } })
+  renderApp('/admin/entries')
+  expect(await screen.findByRole('heading', { name: 'Cache entries' }, { timeout: 5000 })).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Audit log' }).getAttribute('href')).toBe('/admin/audit')
 })

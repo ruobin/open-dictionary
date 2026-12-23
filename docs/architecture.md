@@ -87,7 +87,7 @@ Four things worth holding on to:
 | Layer | Choice | Where |
 |---|---|---|
 | Language | TypeScript, strict mode, everywhere | `tsconfig.json` |
-| Web UI | React 18, React Router 6, plain CSS | `src/` |
+| Web UI | React 18, React Router 7, plain CSS | `src/` |
 | Web build | Vite 8 (dev server proxies `/api` to `:3001`) | `vite.config.ts` |
 | API | Express 4, run directly from TypeScript with `tsx` (no compile step) | `server/` |
 | Database | MongoDB 7, official `mongodb` driver, no ODM | `server/db.ts` |
