@@ -29,7 +29,45 @@ and fixing them is the best exercise here. Answer each question before opening i
 
 ## 1. Boot and the component tree
 
-**Read** `src/main.tsx`, `src/App.tsx`, `src/components/ErrorBoundary.tsx`.
+**Read** `index.html`, `src/main.tsx`, `src/App.tsx`,
+`src/components/ErrorBoundary.tsx`.
+
+### How `main.tsx` becomes the entry point
+
+The real entry point is `index.html`. Two of its lines start the app:
+
+```html
+<div id="root"></div>
+<script type="module" src="/src/main.tsx"></script>
+```
+
+The name `main.tsx` is only a convention; the script tag is what matters.
+
+1. The browser loads `index.html`, with an empty `#root`.
+2. The script tag makes it fetch `main.tsx` and everything that file imports.
+3. The imports run first, then `main.tsx` runs from top to bottom.
+4. `createRoot(rootEl).render(...)` hands `#root` to React.
+
+Module scripts are deferred, so `#root` already exists when the code looks for it.
+
+Browsers cannot run TypeScript or JSX, so Vite steps in. In development its
+server compiles `/src/main.tsx` when the browser asks for it. For production,
+`vite build` starts from `index.html`, follows the imports, and writes a new
+`dist/index.html` that points to a bundled file such as `/assets/index-<hash>.js`.
+
+A refresh on `/word/run` works for the same reason: when no prerendered page
+exists, nginx returns `index.html`, the same script runs, and React Router
+reads the URL to pick the page.
+
+<details><summary>Why does <code>main.tsx</code> export nothing, while <code>App.tsx</code> does?</summary>
+
+An export matters only when another module imports it. Nothing imports
+`main.tsx`: it is loaded for its side effect, mounting React. `main.tsx` needs
+the `App` component, so `App.tsx` exports it. `import './styles/app.css'` is
+also a side-effect import, which is why it names nothing.
+</details>
+
+### The component tree
 
 ```
 StrictMode > ErrorBoundary > BrowserRouter > I18nProvider > Auth0Provider > App
