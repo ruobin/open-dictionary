@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   DEFAULT_SOURCE_LANG,
@@ -81,6 +81,9 @@ export default function SearchBar({
   // mount/route-navigation, which sets `value` programmatically via the
   // effect below and would otherwise pop the dropdown open on page load.
   const userTypedRef = useRef(false)
+  const listId = useId()
+  const optionId = (i: number): string => `${listId}-${i}`
+  const listOpen = open && suggestions.length > 0
 
   useEffect(() => {
     // Clamp programmatic values (e.g. a long :term from a crafted deep link)
@@ -104,6 +107,8 @@ export default function SearchBar({
     const controller = new AbortController()
     const timer = setTimeout(() => {
       fetchSuggestions(q, sourceLang, controller.signal).then((words) => {
+        // Replaced by a newer query, or the user has already submitted.
+        if (controller.signal.aborted || !userTypedRef.current) return
         setSuggestions(words)
         setOpen(words.length > 0)
         setActiveIndex(-1)
@@ -119,6 +124,7 @@ export default function SearchBar({
     const w = word.trim()
     if (!w) return
     writeLastLangs(sourceLang, targetLang)
+    userTypedRef.current = false // a late suggestion response must not reopen the list
     setOpen(false)
     setActiveIndex(-1)
 
@@ -205,8 +211,9 @@ export default function SearchBar({
             onBlur={() => setOpen(false)}
             autoFocus
             role="combobox"
-            aria-expanded={open}
-            aria-controls="search-suggest-list"
+            aria-expanded={listOpen}
+            aria-controls={listOpen ? listId : undefined}
+            aria-activedescendant={listOpen && activeIndex >= 0 ? optionId(activeIndex) : undefined}
             aria-autocomplete="list"
             autoComplete="off"
           />
@@ -218,21 +225,22 @@ export default function SearchBar({
           </button>
         </div>
 
-        {open && suggestions.length > 0 && (
-          <ul className="suggest-list" id="search-suggest-list" role="listbox">
+        {listOpen && (
+          <ul className="suggest-list" id={listId} role="listbox" aria-label={t('search.suggestions')}>
             {suggestions.map((word, i) => (
-              <li key={word} role="option" aria-selected={i === activeIndex}>
-                <button
-                  type="button"
-                  className={`suggest-item ${i === activeIndex ? 'is-active' : ''}`}
-                  onMouseDown={(e) => {
-                    e.preventDefault()
-                    goToWord(word)
-                  }}
-                  onMouseEnter={() => setActiveIndex(i)}
-                >
-                  {word}
-                </button>
+              <li
+                key={word}
+                id={optionId(i)}
+                role="option"
+                aria-selected={i === activeIndex}
+                className={`suggest-item ${i === activeIndex ? 'is-active' : ''}`}
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  goToWord(word)
+                }}
+                onMouseEnter={() => setActiveIndex(i)}
+              >
+                {word}
               </li>
             ))}
           </ul>

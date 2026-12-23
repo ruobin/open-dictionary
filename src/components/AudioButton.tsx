@@ -1,6 +1,14 @@
 import { useRef } from 'react'
 
-export default function AudioButton({ label, src }: { label: string; src: string }) {
+export default function AudioButton({
+  label,
+  accessibleName,
+  src,
+}: {
+  label: string
+  accessibleName: string
+  src: string
+}) {
   const audioRef = useRef<HTMLAudioElement>(null)
 
   function play() {
@@ -10,7 +18,7 @@ export default function AudioButton({ label, src }: { label: string; src: string
   }
 
   return (
-    <button className="audio-btn" onClick={play} type="button" aria-label={`Play ${label} pronunciation`}>
+    <button className="audio-btn" onClick={play} type="button" aria-label={accessibleName}>
       <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
         <path d="M8 5v14l11-7z" />
       </svg>

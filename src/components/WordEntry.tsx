@@ -96,9 +96,9 @@ export default function WordEntry({
         </div>
         <div className="word-actions">
           <div className="audio-row">
-            {uk && <AudioButton label={t('word.audioUk')} src={uk.audio} />}
-            {us && <AudioButton label={t('word.audioUs')} src={us.audio} />}
-            {fallback && <AudioButton label={t('word.audioPlay')} src={fallback.audio} />}
+            {uk && <AudioButton label={t('word.audioUk')} accessibleName={t('word.audioUkLabel')} src={uk.audio} />}
+            {us && <AudioButton label={t('word.audioUs')} accessibleName={t('word.audioUsLabel')} src={us.audio} />}
+            {fallback && <AudioButton label={t('word.audioPlay')} accessibleName={t('word.audioPlayLabel')} src={fallback.audio} />}
           </div>
           <button
             className={`fav-btn ${isFavorite ? 'is-fav' : ''}`}
@@ -145,7 +145,7 @@ export default function WordEntry({
           <h3 className="chips-label">{t('word.collocations')}</h3>
           <div className="chips">
             {entry.collocations.map((c, i) => (
-              <Link key={i} className="chip" to={wordHref(c)}>
+              <Link key={i} className="chip" to={wordHref(c, sourceLang, targetLang)}>
                 <LiveText text={c} />
               </Link>
             ))}
@@ -158,7 +158,7 @@ export default function WordEntry({
           <h3 className="chips-label">{t('word.wordFamily')}</h3>
           <div className="chips">
             {entry.wordFamily.map((w, i) => (
-              <Link key={i} className="chip" to={wordHref(w)}>
+              <Link key={i} className="chip" to={wordHref(w, sourceLang, targetLang)}>
                 <LiveText text={w} />
               </Link>
             ))}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 
 export type ThemeChoice = 'light' | 'dark' | 'system'
 
@@ -14,16 +14,39 @@ function readStored(): ThemeChoice {
   return 'system'
 }
 
+// The choice is shared: the header renders one toggle for wide screens and one
+// for narrow screens, and both must agree. So it lives outside the components.
+let currentChoice: ThemeChoice = readStored()
+const subscribers = new Set<() => void>()
+
+function subscribe(notify: () => void): () => void {
+  subscribers.add(notify)
+  return () => subscribers.delete(notify)
+}
+
 /**
- * Resolve the effective theme ('light' | 'dark') for a choice. 'system'
- * defers to prefers-color-scheme. Returns a media-query listener hook so
- * system changes re-render.
+ * Only set an explicit attribute when the user has chosen: leaving it unset
+ * lets the CSS media query drive the default (no flash on first paint, and it
+ * tracks OS theme changes live).
  */
-function useResolvedTheme(choice: ThemeChoice): 'light' | 'dark' {
-  const prefersDark = usePrefersDark()
-  if (choice === 'light') return 'light'
-  if (choice === 'dark') return 'dark'
-  return prefersDark ? 'dark' : 'light'
+function applyChoice(choice: ThemeChoice): void {
+  if (typeof document === 'undefined') return
+  const root = document.documentElement
+  if (choice === 'system') root.removeAttribute('data-theme')
+  else root.setAttribute('data-theme', choice)
+}
+
+applyChoice(currentChoice)
+
+function setChoice(next: ThemeChoice): void {
+  currentChoice = next
+  applyChoice(next)
+  try {
+    localStorage.setItem(STORAGE_KEY, next)
+  } catch {
+    // ignore write failure
+  }
+  for (const notify of subscribers) notify()
 }
 
 function usePrefersDark(): boolean {
@@ -41,35 +64,13 @@ function usePrefersDark(): boolean {
 }
 
 export function useTheme() {
-  const [choice, setChoice] = useState<ThemeChoice>(readStored)
-  const resolved = useResolvedTheme(choice)
+  const choice = useSyncExternalStore(subscribe, () => currentChoice)
+  const prefersDark = usePrefersDark()
+  const resolved: 'light' | 'dark' = choice === 'system' ? (prefersDark ? 'dark' : 'light') : choice
 
-  useEffect(() => {
-    const root = document.documentElement
-    // Only set an explicit attribute when the user has chosen — leaving it
-    // unset lets the CSS media query drive the default (no FOUC on first
-    // paint, and it tracks OS theme changes live).
-    if (choice === 'system') {
-      root.removeAttribute('data-theme')
-    } else {
-      root.setAttribute('data-theme', choice)
-    }
-    try {
-      localStorage.setItem(STORAGE_KEY, choice)
-    } catch {
-      // ignore write failure
-    }
-  }, [choice])
-
-  // Cycle explicit themes only — skip system when it would be a visual no-op.
-  // From system, go straight to the opposite visual state. From explicit
-  // light/dark, toggle directly (never transition through system silently).
-  const cycle = useCallback(() => {
-    setChoice((c) => {
-      if (c === 'system') return resolved === 'dark' ? 'light' : 'dark'
-      return c === 'light' ? 'dark' : 'light'
-    })
-  }, [resolved])
+  // Toggle explicit themes only. From system, go straight to the opposite
+  // visual state, so a click always changes something.
+  const cycle = useCallback(() => setChoice(resolved === 'dark' ? 'light' : 'dark'), [resolved])
 
   return { choice, resolved, setChoice, cycle }
 }

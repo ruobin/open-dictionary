@@ -5,13 +5,13 @@ This document covers three front-end systems added to the SPA:
 1. **Internationalization (i18n)** — a four-language UI (English, Chinese,
    Japanese, Spanish) with a runtime language switcher.
 2. **Theming** — a warm light theme, a dark theme, and a three-state toggle
-   (light → dark → system).
+   (system, light, dark).
 3. **Visual polish** — a restrained refinement pass for an elegant, concise
    look across both themes.
 
 These are client-only concerns; the Express API and the prerendered SEO pages
-are unaffected (prerendered pages stay English-first for crawlers and hydrate
-into the user's chosen language on load).
+are unaffected (prerendered pages stay English-first for crawlers and are
+replaced by the app, in the user's chosen language, on load).
 
 ---
 
@@ -85,8 +85,8 @@ is persisted. The language switcher is a `<select>` in the header
   switcher only affects chrome/labels, consistent with how most dictionaries
   work.
 - The prerendered static pages (`scripts/prerender.ts`) are intentionally
-  English-only: they exist for crawler SEO and no-JS clients, and hydrate into
-  the user's chosen language once React mounts.
+  English-only: they exist for crawler SEO and no-JS clients, and are replaced
+  by the app in the user's chosen language once React mounts.
 
 ---
 
@@ -120,9 +120,9 @@ module tick.)
 | `--bg-soft`   | `#f4ecdb`    | `#262c3b`  |
 | `--ink`       | `#2a2620`    | `#ecebe7`  |
 | `--ink-soft`  | `#5c5448`    | `#b8b5ad`  |
-| `--muted`     | `#8a8170`    | `#8891a0`  |
+| `--muted`     | `#706756`    | `#939cab`  |
 | `--line`      | `#e6dcc6`    | `#343b4a`  |
-| `--red`       | `#b81b21`    | `#e0625f` (brighter for contrast) |
+| `--red`       | `#b81b21`    | `#e87572` (brighter for contrast) |
 | `--on-accent` | `#fbf8f0`    | `#1e2432`  |
 
 `--on-accent` is the text color on red/ink accent surfaces (badges, primary
@@ -134,8 +134,8 @@ with these tokens so every surface adapts.
 ### The toggle
 
 `src/hooks/useTheme.ts` exposes a three-state choice
-(`'light' | 'dark' | 'system'`). The header button (`ThemeToggle`) cycles
-light → dark → system (GitHub-style) and shows a sun / moon / half-circle icon.
+(`'light' | 'dark' | 'system'`). The header button (`ThemeToggle`) starts
+at system, then switches between light and dark, and shows a sun / moon / half-circle icon.
 It listens to `prefers-color-scheme` so the resolved theme updates when the OS
 changes while in `system` mode.
 

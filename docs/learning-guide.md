@@ -40,7 +40,7 @@ Everything below is detail on one of those sentences.
 npm install
 docker compose up -d mongo         # see README for exposing it to a host-run API
 npm run dev:all                    # web on :5173, API on :3001
-npm test                           # 687 tests, about 2 seconds
+npm test                           # 782 tests, about 10 seconds
 ```
 
 Three habits that pay off throughout:
@@ -592,7 +592,9 @@ key is only in `server/.env`. They would need both.
 
 ## Stage 10 — The web app
 
-**Goal:** understand where state lives and how data reaches the screen.
+**Goal:** understand where state lives and how data reaches the screen. This
+stage is the short version; [frontend-guide.md](./frontend-guide.md) covers the
+web app and the extension in depth, with the bugs a review found and their fixes.
 
 **Read**
 
@@ -646,7 +648,8 @@ and the list is loaded.
 
 ## Stage 11 — The browser extension
 
-**Goal:** understand why the extension is split the way it is.
+**Goal:** understand why the extension is split the way it is. Part 8 of the
+[frontend guide](./frontend-guide.md) goes further.
 
 **Read**
 

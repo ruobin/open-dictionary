@@ -8,11 +8,18 @@
  * since prompt compliance isn't guaranteed and a stray "(noun)" would
  * otherwise become part of the lookup query. The annotation is still shown
  * in the chip's display text; only the link target is cleaned.
+ *
+ * The language pair is included unless it is the en→en default, so a link from
+ * a Spanish entry opens a Spanish lookup.
  */
 export function cleanLinkTerm(term: string): string {
   return term.replace(/\s*\([^)]*\)\s*$/, '').trim()
 }
 
-export function wordHref(term: string): string {
-  return `/word/${encodeURIComponent(cleanLinkTerm(term).toLowerCase())}`
+export function wordHref(term: string, sourceLang = 'en', targetLang = 'en'): string {
+  const qs = new URLSearchParams()
+  if (sourceLang !== 'en') qs.set('from', sourceLang)
+  if (targetLang !== 'en') qs.set('to', targetLang)
+  const query = qs.toString()
+  return `/word/${encodeURIComponent(cleanLinkTerm(term).toLowerCase())}${query ? `?${query}` : ''}`
 }

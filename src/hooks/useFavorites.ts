@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth0 } from '@auth0/auth0-react'
 import type { FavoriteKey } from '../../shared/favorites'
 import { addFavorite, listFavorites, removeFavorite } from '../api/favorites'
@@ -44,6 +44,7 @@ function parseStoredFavorite(raw: string): FavoriteKey | null {
 export function useFavorites() {
   const { user, isAuthenticated, isLoading, loginWithRedirect, getAccessTokenSilently } = useAuth0()
   const [favorites, setFavorites] = useState<FavoriteKey[]>([])
+  const inFlight = useRef(new Set<string>())
   const getAccessToken = useCallback(() => getAccessTokenSilently(), [getAccessTokenSilently])
 
   useEffect(() => {
@@ -105,17 +106,23 @@ export function useFavorites() {
       if (!user?.sub) return
       const auth = { getAccessToken }
       const key = normalize(fav)
-      setFavorites((prev) => {
-        const exists = prev.some((f) => sameFavorite(f, key))
-        if (exists) {
-          void removeFavorite(auth, key).catch(() => {})
-          return prev.filter((f) => !sameFavorite(f, key))
-        }
-        void addFavorite(auth, key).catch(() => {})
-        return [...prev, key]
-      })
+      // One request per word at a time, so add and remove can't overtake each other.
+      const id = `${key.sourceLang}:${key.targetLang}:${key.word}`
+      if (inFlight.current.has(id)) return
+      inFlight.current.add(id)
+
+      const exists = favorites.some((f) => sameFavorite(f, key))
+      const without = (list: FavoriteKey[]): FavoriteKey[] => list.filter((f) => !sameFavorite(f, key))
+      const withKey = (list: FavoriteKey[]): FavoriteKey[] => [...without(list), key]
+      // Show the change at once and undo it if the server refuses. The request
+      // stays out of the updater: updaters must be pure, StrictMode runs them twice.
+      setFavorites(exists ? without : withKey)
+      const request = exists ? removeFavorite(auth, key) : addFavorite(auth, key)
+      request
+        .catch(() => setFavorites(exists ? withKey : without))
+        .finally(() => inFlight.current.delete(id))
     },
-    [isAuthenticated, user?.sub, getAccessToken, loginWithRedirect]
+    [favorites, isAuthenticated, user?.sub, getAccessToken, loginWithRedirect]
   )
 
   return { favorites, isFavorite, toggle }

@@ -23,6 +23,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Lint (React hooks rules)
+        run: npm run lint
+
       # Needs no database, network or secrets: vite.config.ts supplies
       # placeholder AUTH0_* values for test runs. Includes extension/src tests,
       # which import only packages the root install provides.

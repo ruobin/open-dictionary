@@ -87,7 +87,7 @@ Four things worth holding on to:
 | Layer | Choice | Where |
 |---|---|---|
 | Language | TypeScript, strict mode, everywhere | `tsconfig.json` |
-| Web UI | React 18, React Router 6, plain CSS | `src/` |
+| Web UI | React 18, React Router 7, plain CSS | `src/` |
 | Web build | Vite 8 (dev server proxies `/api` to `:3001`) | `vite.config.ts` |
 | API | Express 4, run directly from TypeScript with `tsx` (no compile step) | `server/` |
 | Database | MongoDB 7, official `mongodb` driver, no ODM | `server/db.ts` |
@@ -98,7 +98,7 @@ Four things worth holding on to:
 | Extension | Manifest V3, React, `@crxjs/vite-plugin` | `extension/` |
 | Tests | Vitest (unit tests next to the code, `*.test.ts`) | everywhere |
 | Deploy | Docker Compose (API + Mongo), host nginx for TLS and static files | `docker-compose.yml`, `scripts/deploy-prod.sh` |
-| CI | GitHub Actions: typecheck, unit tests, build, smoke-start, `npm audit`; a second job typechecks and builds the extension | `.github/workflows/ci.yml` |
+| CI | GitHub Actions: typecheck, React hooks lint, unit tests, build, smoke-start, `npm audit`; a second job typechecks and builds the extension | `.github/workflows/ci.yml` |
 
 ## 3. Codebase at a glance
 
@@ -970,7 +970,9 @@ flowchart TD
 - **Routing.** `/word/:term?from=&to=` is the product. The URL is the source of
   truth for what is being looked up; `WordPage` reads it and hands it to
   `useDictionary`.
-- **State.** There is no global store. `DictionaryApp` calls `useUserData` and
+- **State.** There is no state library. The usage quota and the theme are
+  shared through small module-level stores read with `useSyncExternalStore`
+  (`useUsage`, `useTheme`). `DictionaryApp` calls `useUserData` and
   `useFavorites` once and passes the results down as props, so the sidebar and
   the word page see the same history and favorites.
 - **`useDictionary`** owns one lookup: `idle → loading → success | error`.

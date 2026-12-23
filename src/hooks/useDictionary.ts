@@ -16,13 +16,15 @@ export interface DictionaryState {
   animate: boolean
 }
 
-
 export function useDictionary(
   word: string,
   sourceLang = 'en',
   targetLang = 'en'
 ): DictionaryState {
-  const [state, setState] = useState<DictionaryState>({
+  const key = `${sourceLang}:${targetLang}:${word}`
+  // `key` says which lookup the state belongs to; see the return below.
+  const [state, setState] = useState<DictionaryState & { key: string }>({
+    key,
     status: word ? 'loading' : 'idle',
     data: null,
     error: null,
@@ -35,13 +37,13 @@ export function useDictionary(
 
   useEffect(() => {
     if (!word) {
-      setState({ status: 'idle', data: null, error: null, animate: false })
+      setState({ key, status: 'idle', data: null, error: null, animate: false })
       return
     }
 
     let cancelled = false
     const controller = new AbortController()
-    setState({ status: 'loading', data: null, error: null, animate: false })
+    setState({ key, status: 'loading', data: null, error: null, animate: false })
     if (!authReady) return
 
     const startedAt = Date.now()
@@ -54,24 +56,27 @@ export function useDictionary(
         if (cancelled) return
         sawPartial = true
         setState((prev) =>
-          prev.status === 'loading' ? { status: 'loading', data: partial, error: null, animate: true } : prev
+          prev.status === 'loading' ? { key, status: 'loading', data: partial, error: null, animate: true } : prev
         )
       },
     })
       .then((data) => {
         if (cancelled) return
-        setState({ status: 'success', data, error: null, animate: shouldAnimate(sawPartial, Date.now() - startedAt) })
+        setState({ key, status: 'success', data, error: null, animate: shouldAnimate(sawPartial, Date.now() - startedAt) })
       })
       .catch((error: LookupError) => {
         if (cancelled) return
-        setState({ status: 'error', data: null, error, animate: false })
+        setState({ key, status: 'error', data: null, error, animate: false })
       })
 
     return () => {
       cancelled = true
       controller.abort()
     }
-  }, [word, sourceLang, targetLang, authReady, getToken])
+  }, [key, word, sourceLang, targetLang, authReady, getToken])
 
+  // Effects run after the render, so the first render for a new word still holds
+  // the previous word's state. Report that as loading, never as this word's answer.
+  if (state.key !== key) return { status: word ? 'loading' : 'idle', data: null, error: null, animate: false }
   return state
 }

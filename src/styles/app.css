@@ -8,7 +8,7 @@
   --red-dark: #8c1418;
   --ink: #2a2620;
   --ink-soft: #5c5448;
-  --muted: #8a8170;
+  --muted: #706756;
   --line: #e6dcc6;
   --bg: #fbf8f0;
   --bg-soft: #f4ecdb;
@@ -20,11 +20,11 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --red: #e0625f;
-    --red-dark: #b81b21;
+    --red: #e87572;
+    --red-dark: #ee8f8c; /* hover; lighter than --red so dark text stays readable */
     --ink: #ecebe7;
     --ink-soft: #b8b5ad;
-    --muted: #8891a0;
+    --muted: #939cab;
     --line: #343b4a;
     --bg: #1e2432;
     --bg-soft: #262c3b;
@@ -34,11 +34,11 @@
 }
 
 :root[data-theme='dark'] {
-  --red: #e0625f;
-  --red-dark: #b81b21;
+  --red: #e87572;
+  --red-dark: #ee8f8c; /* hover; lighter than --red so dark text stays readable */
   --ink: #ecebe7;
   --ink-soft: #b8b5ad;
-  --muted: #8891a0;
+  --muted: #939cab;
   --line: #343b4a;
   --bg: #1e2432;
   --bg-soft: #262c3b;
@@ -84,6 +84,18 @@ a { color: var(--red); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
 button { font-family: inherit; cursor: pointer; }
+
+/* Visible to screen readers only */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
 /* Layout */
 .app-shell {

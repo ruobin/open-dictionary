@@ -17,6 +17,8 @@ documents only.
 |---|---|
 | [`architecture.md`](./architecture.md) | **As-built architecture.** System, deployment and module diagrams; the lookup pipeline step by step; the LLM provider layer, streaming and fusion; cost control; the data model; auth; the web app and the extension; failure behaviour. Also the tech stack and codebase size at a glance. |
 | [`learning-guide.md`](./learning-guide.md) | **Staged reading order for learning the codebase.** Twelve stages, each with files to read, the concepts they rely on, an experiment to run and questions with answers; plus recurring patterns, exercises, known rough edges and a glossary. |
+| [`frontend-guide.md`](./frontend-guide.md) | **Frontend study guide.** The web app and extension in depth: data flow, streaming UI, state, styling, performance, extension architecture; review findings and exercises. |
+| [`interview-frontend.md`](./interview-frontend.md) | **Frontend interview talking points.** Pitch, stories, trade-offs, likely questions and live-coding practice. |
 
 ---
 
