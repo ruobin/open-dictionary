@@ -88,11 +88,42 @@ React Router never hears about it and keeps rendering the old route. Calling
 `navigate()` updates both.
 </details>
 
-<details><summary>What does an error boundary not catch?</summary>
+### `ErrorBoundary`: a try/catch for rendering
 
-Errors in event handlers, in async code, and in the boundary itself. It catches
-errors thrown while rendering, in lifecycle methods and in effects. That is why
-lookup failures are state (`status: 'error'`) rather than thrown errors.
+If you know Java, read it as a `catch` block around part of the component tree:
+
+```java
+try {
+    renderApp();        // this.props.children
+} catch (Exception e) {
+    log(e);             // componentDidCatch
+    showErrorPage();    // render() when hasError is true
+}
+```
+
+`getDerivedStateFromError` sets `hasError`, so the next render shows the
+fallback. `componentDidCatch` is for side effects such as logging. A Java
+exception goes up the call stack to the nearest matching `catch`; a React error
+goes up the component tree to the nearest boundary. This app has one, at the
+top, so a render error replaces the whole page. A second one around the word
+entry would keep the header and search box working.
+
+Where the comparison stops:
+
+- **It does not catch everything.** It covers rendering, lifecycle methods and
+  effects, but not event handlers, async code, or errors in the boundary itself.
+- **It cannot choose by type.** There is no `catch (IOException e)`; it can only
+  inspect the error and rethrow it.
+- **Nothing resumes.** The failed children are removed and lose their state.
+  Here, "Go home" reloads the site.
+
+It is a class because React has no hook for this.
+
+<details><summary>Why is a failed lookup not handled by the boundary?</summary>
+
+It fails in async code, which a boundary never sees. It is also expected, not a
+bug, so `useDictionary` turns it into state (`status: 'error'`) and the page
+shows a specific message. The boundary is for unexpected errors.
 </details>
 
 ## 2. One lookup, from URL to state
