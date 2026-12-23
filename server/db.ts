@@ -41,7 +41,10 @@ async function ensureIndexes(db: Db): Promise<void> {
   try {
     await translations.dropIndex('translations_key')
   } catch (err) {
-    if ((err as { codeName?: string })?.codeName !== 'IndexNotFound') throw err
+    // Nothing to drop: the old index is already gone, or this is a new, empty
+    // database and the collection doesn't exist until the first createIndex.
+    const codeName = (err as { codeName?: string })?.codeName
+    if (codeName !== 'IndexNotFound' && codeName !== 'NamespaceNotFound') throw err
   }
   await translations.createIndex(
     { word: 1, sourceLang: 1, targetLang: 1, version: 1 },
