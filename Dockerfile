@@ -2,12 +2,12 @@
 # deployed separately (any static host: Vercel, Netlify, Cloudflare Pages,
 # S3+CloudFront, nginx, etc.) and proxies /api/* to this service.
 
-FROM node:20-alpine AS deps
+FROM node:26-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
-FROM node:20-alpine AS runtime
+FROM node:26-alpine AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 RUN addgroup -g 1001 -S nodejs && adduser -S app -u 1001 -G nodejs
