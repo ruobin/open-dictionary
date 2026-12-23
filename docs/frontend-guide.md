@@ -9,8 +9,8 @@ just run it. It goes deeper than stages 5, 10 and 11 of the
 Reviewed at commit `47ffe4a`. Line numbers drift; function names mostly do not.
 
 **How to use it.** Do parts 1 to 4 in order: they are one story, a word going
-from the URL to the screen. Parts 5 to 8 stand alone. Part 9 lists real bugs,
-and fixing them is the best exercise here. Answer each question before opening it.
+from the URL to the screen. Parts 5 to 8 stand alone. Part 9 explains real
+bugs and their fixes, which make the best interview stories. Answer each question before opening it.
 
 ## The frontend in seven sentences
 
@@ -136,7 +136,7 @@ expose effects whose cleanup is missing.
 
 `word = 'walk'` with the state for *run*, still `success`. Effects run after
 the commit, so there is one render where props and state disagree. That gap
-causes bug 1 in part 9.
+caused bug 1 in part 9. The hook now compares keys and reports `loading`.
 </details>
 
 ## 3. The data layer: cache, stream, fallback
@@ -225,7 +225,7 @@ entry. A half-written definition would never match.
 | Navigation | word, language pair, browse page | URL |
 | Server data, one page | the entry | `useDictionary` |
 | Server data, shared | history, favorites | hook in `DictionaryApp`, passed as props |
-| Server data, many distant readers | usage quota | module-level store in `useUsage` |
+| Shared by distant components | usage quota, theme | module-level store (`useUsage`, `useTheme`) |
 | App-wide values | locale and `t()` | React context |
 
 - **`useUsage` is a hand-made store.** A module variable holds the snapshot, a
@@ -267,11 +267,11 @@ state and shared.
 - **Layout** is a two-column grid that becomes one column at 860 px, with
   `100dvh` and safe-area insets for phones.
 - **Accessibility done:** `:focus-visible`, `aria-pressed` on the star, labels
-  on icon buttons, `<html lang>`, reduced motion. Not done: see part 9.
+  on icon buttons, `<html lang>`, reduced motion, a combobox that announces the
+  active option, and a status line that announces the result once.
 
-[ui-i18n-and-themes.md](./ui-i18n-and-themes.md) has the design, but two of its
-statements are out of date: the toggle now switches only between light and dark
-once used, and prerendered pages are replaced, not hydrated.
+[ui-i18n-and-themes.md](./ui-i18n-and-themes.md) has the design and
+the colour tokens.
 
 ## 7. Performance, SEO, security
 
@@ -283,7 +283,7 @@ Production build, gzipped:
 |---|---:|---|
 | `react` (React, DOM, Router) | 51.8 kB | always |
 | `auth` (Auth0 SDK) | 54.0 kB | always |
-| `index` (app code, 4 languages) | 33.3 kB | always |
+| `index` (app code, 4 languages) | 34.2 kB | always |
 | CSS | 4.9 kB | always |
 | `admin` | 20.0 kB | only on `/admin` |
 
@@ -338,42 +338,50 @@ plain DOM and importing React on the first click would remove most of it.
 
 ---
 
-## 9. Review findings
+## 9. Bugs found in review, and their fixes
 
-Bugs 1 to 8 were reproduced by running the real hooks and components in jsdom.
-The rest come from reading the code or from calculation. None are fixed yet.
+A review at `47ffe4a` found these. All but the last part of 13 are now fixed.
+Bugs 1 to 8 were first reproduced by running the real hooks and components in
+jsdom; the regression tests are in `src/App.test.tsx`,
+`src/hooks/hooks.test.tsx` and `src/components/SearchBar.test.tsx`. Read each
+as symptom, cause, fix.
 
-| # | Finding | Where | Direction |
+| # | What went wrong | Where | Fix |
 |---|---|---|---|
-| 1 | Navigating from a found word to a missing one adds the missing word to history. The effect sees the new word with the old `success` | `WordPage`, `useDictionary` | Store the lookup key in the state; treat a mismatch as `loading` |
-| 2 | Favorite updates are never rolled back when the request fails | `useFavorites.toggle` | Undo in `catch` |
-| 3 | The favorite request is sent inside a `setState` updater. Updaters must be pure; StrictMode runs them twice, so development sends two POSTs | `useFavorites.toggle` | Move the request out of the updater |
-| 4 | Pressing Enter within 150 ms of typing on a word page: the suggestion list opens again over the result | `SearchBar` | Ignore the response after submit |
-| 5 | An aborted suggestion request resolves to `[]`, which closes the open list while the user is still typing | `fetchSuggestions`, `SearchBar` | Skip results whose signal is aborted |
-| 6 | A word looked up before server history arrives is overwritten by it. Changes made in the last 500 ms before leaving are also lost | `useUserData` | Merge on load; flush on `pagehide` |
-| 7 | An unknown URL shows an empty content area | `App.tsx` | Add a `path="*"` route |
-| 8 | Two components using `useUsage` cause two requests: every caller passes `force`, so the 2-second guard never applies. The desktop and mobile theme buttons also hold separate state | `useUsage`, `useTheme` | Force only when identity changes; share theme state |
-| 9 | Collocation and word-family links drop the language pair, so a Spanish entry links to an English lookup | `wordHref`, `WordEntry` | Pass `from` (and `to`) |
-| 10 | The typo suggestion is a plain `<a href>`, so it reloads the whole app | `WordPage` | Use `<Link>` |
-| 11 | The search combobox never sets `aria-activedescendant`, so screen readers do not hear the highlighted option. Results are not announced either, and audio labels are English only | `SearchBar`, `WordPage`, `AudioButton` | Option ids and a polite live region |
-| 12 | Contrast below WCAG AA (4.5:1): light `--muted` text is 3.6:1, a hovered primary button in dark mode is 2.4:1 | `app.css` | Adjust two tokens |
-| 13 | No component interaction tests, no browser tests, and no ESLint, although the code has an `eslint-disable` comment for the hooks rule | tooling | Testing Library, one Playwright path, `eslint-plugin-react-hooks` |
+| 1 | Going from a found word to a missing one added the missing word to history. The effect saw the new word with the old `success` | `useDictionary` | The state carries its lookup key; a mismatch is reported as `loading` |
+| 2 | A failed favorite request left the star on | `useFavorites` | Undo the change in `catch`; one request per word at a time |
+| 3 | The favorite request was sent inside a `setState` updater. Updaters must be pure; StrictMode runs them twice, so development sent two POSTs | `useFavorites` | Request moved out of the updater |
+| 4 | Pressing Enter within 150 ms of typing reopened the suggestions over the result | `SearchBar` | Submit clears `userTypedRef`; late responses check it |
+| 5 | An aborted suggestion request resolved to `[]` and closed the list while typing | `SearchBar` | Results of an aborted request are ignored |
+| 6 | A word looked up before the stored history arrived was overwritten, and a change in the last 500 ms was lost. After a failed load, the next save replaced the stored history | `useUserData` | Merge on load; save on `pagehide`, hidden tab and unmount; never save after a failed load |
+| 7 | An unknown URL showed an empty page | `App.tsx` | `path="*"` route and `NotFoundPage` |
+| 8 | Each component using `useUsage` caused its own request. The two theme buttons held separate state | `useUsage`, `useTheme` | Requests are shared; the theme is a module store |
+| 9 | Collocation and word-family links dropped the language pair | `wordHref` | It takes the pair |
+| 10 | The typo suggestion reloaded the whole app | `WordPage` | `<Link>` |
+| 11 | Screen readers did not hear the highlighted suggestion or the result, and audio labels were English only | `SearchBar`, `WordPage`, `AudioButton` | `aria-activedescendant`, a `role="status"` line, translated labels |
+| 12 | Contrast below WCAG AA (4.5:1): muted text 3.6:1, hovered primary button in dark mode 2.4:1 | `app.css` | New token values, all at least 4.7:1 |
+| 13 | No interaction tests, no ESLint, no browser tests | tooling | Testing Library tests and the React hooks lint rules, both in CI. **Still open:** browser tests |
+
+Saving while a signed-in user closes the tab is best effort: the request needs
+a token first, and the browser may stop the page before it is ready.
 
 ## 10. Exercises
 
-Use a branch, and write the failing test first where you can.
+Use a branch for each.
 
-1. **Fix bug 1.** Smallest change, biggest lesson. Explain why adding
-   another `setState` inside an effect cannot fix it.
-2. **Fix bugs 2 and 3 together.** Then explain why the two requests appear
-   only in development.
-3. **Fix bugs 4 and 5.** Describe the race on a timeline first.
-4. **Make the combobox accessible** and try it with VoiceOver (Cmd+F5).
+1. **Break bug 1 again.** Remove the `state.key !== key` line in
+   `useDictionary`, run `npx vitest run src/App.test.tsx`, and explain the
+   failure. Why could another `setState` inside an effect not fix it?
+2. **Move the favorite request back** into the updater. Which test fails, and
+   why would users never have seen it in production?
+3. **Draw bugs 4 and 5 on a timeline:** keystroke, timer, request, abort, response.
+4. **Try the search box with VoiceOver** (Cmd+F5) and arrow keys.
 5. **Rebuild `useDictionary` from an empty file**, then compare.
 6. **Rewrite `useDictionary` with `useReducer`** and a discriminated union, so
    "success with no data" cannot be represented. `Popup.tsx` in the extension
    already types its state this way.
 7. **Load the Auth0 SDK later** and measure the change with `npm run build`.
+8. **Add one Playwright test** for a lookup, the open part of finding 13.
 
 ## Ready when you can
 

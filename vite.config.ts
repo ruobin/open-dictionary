@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react'
 export default defineConfig(({ mode }) => ({
   plugins: [react()],
   test: {
-    include: ['**/*.test.ts'],
+    include: ['**/*.test.ts', 'src/**/*.test.tsx'],
     // server/config.ts exits the process when a required AUTH0_* variable is
     // missing, and most server tests import it. No test talks to Auth0, so
     // placeholders are enough; they also keep `npm test` working on a fresh

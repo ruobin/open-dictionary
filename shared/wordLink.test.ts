@@ -24,4 +24,10 @@ describe('wordHref', () => {
   it('cleans a trailing annotation before building the href', () => {
     expect(wordHref('runner (noun)')).toBe('/word/runner')
   })
+
+  it('keeps a non-default language pair', () => {
+    expect(wordHref('correr', 'es', 'en')).toBe('/word/correr?from=es')
+    expect(wordHref('run', 'en', 'zh')).toBe('/word/run?to=zh')
+    expect(wordHref('correr', 'es', 'zh')).toBe('/word/correr?from=es&to=zh')
+  })
 })

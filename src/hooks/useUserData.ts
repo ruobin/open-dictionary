@@ -6,12 +6,25 @@ import type { FavoriteKey } from '../../shared/favorites'
 const MAX_HISTORY = 30
 const SAVE_DEBOUNCE_MS = 500
 
+/** Newest first, one entry per word and language pair. */
+function prepend(entry: FavoriteKey, list: FavoriteKey[]): FavoriteKey[] {
+  const rest = list.filter(
+    (x) => !(x.word === entry.word && x.sourceLang === entry.sourceLang && x.targetLang === entry.targetLang)
+  )
+  return [entry, ...rest].slice(0, MAX_HISTORY)
+}
+
 export function useUserData() {
   const { isAuthenticated, isLoading, getAccessTokenSilently, user } = useAuth0()
   const [history, setHistory] = useState<FavoriteKey[]>([])
   const [loaded, setLoaded] = useState(false)
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const skipNextSave = useRef(true)
+  // Words looked up before the stored history arrived (oldest first). They are
+  // merged into it on load, which would otherwise overwrite them.
+  const historyReady = useRef(false)
+  const addedBeforeLoad = useRef<FavoriteKey[]>([])
+  // The save waiting for the debounce, so it can run early when the page goes away.
+  const pendingSave = useRef<(() => void) | null>(null)
 
   const getAccessToken = useCallback(() => getAccessTokenSilently(), [getAccessTokenSilently])
 
@@ -19,10 +32,17 @@ export function useUserData() {
     if (isLoading) return
     let cancelled = false
     skipNextSave.current = true
+    historyReady.current = false
     setLoaded(false)
-    loadUserData({ isAuthenticated, getAccessToken }).then((d) => {
-      if (cancelled) return
-      setHistory(d.history)
+    void loadUserData({ isAuthenticated, getAccessToken }).then((stored) => {
+      // On failure keep showing this visit's words, but never save them: that
+      // would replace the stored history we could not read.
+      if (cancelled || !stored) return
+      const added = addedBeforeLoad.current
+      addedBeforeLoad.current = []
+      historyReady.current = true
+      skipNextSave.current = added.length === 0
+      setHistory(added.reduce((list, entry) => prepend(entry, list), stored.history))
       setLoaded(true)
     })
     return () => {
@@ -34,35 +54,47 @@ export function useUserData() {
     if (!loaded) return
     if (skipNextSave.current) {
       skipNextSave.current = false
+      pendingSave.current = null
       return
     }
-    if (saveTimer.current) clearTimeout(saveTimer.current)
-    saveTimer.current = setTimeout(() => {
+    const save = (): void => {
+      pendingSave.current = null
+      clearTimeout(timer)
       void saveUserData({ history }, { isAuthenticated, getAccessToken })
-    }, SAVE_DEBOUNCE_MS)
-    return () => {
-      if (saveTimer.current) clearTimeout(saveTimer.current)
     }
+    const timer = setTimeout(save, SAVE_DEBOUNCE_MS)
+    pendingSave.current = save
+    return () => clearTimeout(timer)
   }, [history, loaded, isAuthenticated, getAccessToken])
 
-  const addToHistory = useCallback(
-    (word: string, sourceLang: string, targetLang: string) => {
-      const w = word.trim().toLowerCase()
-      const s = (sourceLang || 'en').toLowerCase()
-      const t = (targetLang || 'en').toLowerCase()
-      if (!w) return
-      setHistory((prev) => {
-        const filtered = prev.filter(
-          (x) => !(x.word === w && x.sourceLang === s && x.targetLang === t)
-        )
-        return [{ word: w, sourceLang: s, targetLang: t }, ...filtered].slice(
-          0,
-          MAX_HISTORY
-        )
-      })
-    },
-    []
-  )
+  // Don't lose the last change when the tab is hidden or closed, or when the
+  // app switches to /admin, within the debounce. `visibilitychange` is the last
+  // event mobile browsers reliably send.
+  useEffect(() => {
+    const flush = (): void => pendingSave.current?.()
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'hidden') flush()
+    }
+    window.addEventListener('pagehide', flush)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      flush()
+    }
+  }, [])
+
+  const addToHistory = useCallback((word: string, sourceLang: string, targetLang: string) => {
+    const w = word.trim().toLowerCase()
+    if (!w) return
+    const entry: FavoriteKey = {
+      word: w,
+      sourceLang: (sourceLang || 'en').toLowerCase(),
+      targetLang: (targetLang || 'en').toLowerCase(),
+    }
+    if (!historyReady.current) addedBeforeLoad.current.push(entry)
+    setHistory((prev) => prepend(entry, prev))
+  }, [])
 
   return { history, addToHistory }
 }

@@ -59,10 +59,11 @@ function writeLocal(key: string, data: UserData): void {
   }
 }
 
+/** Null when the signed-in user's data could not be read, which is not the same as empty. */
 export async function loadUserData({
   isAuthenticated,
   getAccessToken,
-}: UserDataAuth): Promise<UserData> {
+}: UserDataAuth): Promise<UserData | null> {
   if (!isAuthenticated) return readLocal(ANON_KEY)
 
   try {
@@ -73,8 +74,8 @@ export async function loadUserData({
     if (!res.ok) throw new Error(`Server ${res.status}`)
     return { history: coerceHistory(await res.json()) }
   } catch (err) {
-    console.warn('loadUserData failed, falling back to empty', err)
-    return empty()
+    console.warn('loadUserData failed, history will not be saved', err)
+    return null
   }
 }
 
@@ -91,6 +92,7 @@ export async function saveUserData(
     const token = await getAccessToken()
     const res = await fetch('/api/user-data', {
       method: 'PUT',
+      keepalive: true, // lets a save started while the page is closing finish
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',

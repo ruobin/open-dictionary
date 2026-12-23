@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useParams, useSearchParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import SearchBar from '../components/SearchBar'
 import WordEntry from '../components/WordEntry'
 import QuotaPanel from '../components/QuotaPanel'
@@ -11,6 +11,7 @@ import { forgetCachedEntry, type DictionaryEntry, type GeneratedBy } from '../ap
 import { regenerateEntry } from '../api/usage'
 import { useDocumentMeta } from '../hooks/useDocumentMeta'
 import { buildWordDescription, buildWordTitle } from '../../shared/seo'
+import { wordHref } from '../../shared/wordLink'
 import { isListableTerm, normalizeTerm } from '../../shared/term'
 import type { FavoriteKey } from '../../shared/favorites'
 import type { useUserData } from '../hooks/useUserData'
@@ -55,11 +56,23 @@ export default function WordPage({
   const streamingEntry = status === 'loading' ? data?.[0] : undefined
   const shownEntry = streamingEntry ?? (entry && !isTypo ? entry : undefined)
 
+  const { addToHistory } = userData
   useEffect(() => {
     if (status === 'success' && word) {
-      userData.addToHistory(word, sourceLang, targetLang)
+      addToHistory(word, sourceLang, targetLang)
     }
-  }, [status, word, sourceLang, targetLang, userData.addToHistory])
+  }, [status, word, sourceLang, targetLang, addToHistory])
+
+  // Read out by screen readers. Announces the start and the outcome, not each
+  // partial entry. The quota panel is an alert and announces itself.
+  let announcement = ''
+  if (status === 'loading') announcement = t('word.loading')
+  else if (isTypo) announcement = t('word.typoTitle', { word })
+  else if (entry) announcement = t('word.ready', { word })
+  else if (error?.code === 'not_found') announcement = t('word.notFoundTitle', { word })
+  else if (error?.code === 'timeout') announcement = t('word.timeoutTitle')
+  else if (error?.code === 'network') announcement = t('word.networkTitle')
+  else if (error && error.code !== 'quota_exceeded') announcement = t('word.errorTitle')
 
   async function regenerate(): Promise<void> {
     setRegenerating('busy')
@@ -111,6 +124,8 @@ export default function WordPage({
         />
       </div>
 
+      <p className="sr-only" role="status">{announcement}</p>
+
       {status === 'loading' && !streamingEntry && <p className="state-msg">{t('word.loading')}</p>}
 
       {status === 'error' && error?.code === 'not_found' && (
@@ -153,19 +168,9 @@ export default function WordPage({
           {data[0].typo.explanation && <p className="typo-explanation">{data[0].typo.explanation}</p>}
           <p>
             {t('word.typoDidYouMean')}{' '}
-            <a
-              className="typo-suggestion"
-              href={`/word/${encodeURIComponent(data[0].typo.suggestion.toLowerCase())}${
-                sourceLang !== 'en' || targetLang !== 'en'
-                  ? `?${new URLSearchParams({
-                      ...(sourceLang !== 'en' ? { from: sourceLang } : {}),
-                      ...(targetLang !== 'en' ? { to: targetLang } : {}),
-                    }).toString()}`
-                  : ''
-              }`}
-            >
+            <Link className="typo-suggestion" to={wordHref(data[0].typo.suggestion, sourceLang, targetLang)}>
               {data[0].typo.suggestion}
-            </a>
+            </Link>
             ?
           </p>
         </div>

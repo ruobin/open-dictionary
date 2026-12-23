@@ -16,8 +16,12 @@ interface UsageSnapshot {
 let snapshot: UsageSnapshot = { usage: null, loaded: false }
 const subscribers = new Set<() => void>()
 let inflight: Promise<void> | null = null
-let queued = false
+/** A refresh asked for while one was running; it runs next, with this getter. */
+let queued: TokenGetter | null = null
 let lastLoadedAt = 0
+/** Sign-in state the snapshot was requested for; null before the first request. */
+let requestedFor: boolean | null = null
+let changeScheduled = false
 
 function publish(next: UsageSnapshot): void {
   snapshot = next
@@ -30,23 +34,35 @@ function subscribe(notify: () => void): () => void {
 }
 
 function refreshUsage(getToken: TokenGetter, force: boolean): Promise<void> {
-  // Several components mounting at once shouldn't each fetch.
-  if (!force && Date.now() - lastLoadedAt < 2_000) return Promise.resolve()
   if (inflight) {
-    queued = force || queued
+    if (force) queued = getToken
     return inflight
   }
+  // Several components mounting at once shouldn't each fetch.
+  if (!force && Date.now() - lastLoadedAt < 2_000) return Promise.resolve()
   inflight = (async () => {
-    do {
-      queued = false
-      const usage = await fetchUsage(getToken)
+    let next: TokenGetter | null = getToken
+    while (next) {
+      queued = null
+      const usage = await fetchUsage(next)
       lastLoadedAt = Date.now()
       publish({ usage, loaded: true })
-    } while (queued)
+      next = queued
+    }
   })().finally(() => {
     inflight = null
   })
   return inflight
+}
+
+/** Every mounted component hears about a change; together they cause one refresh. */
+function refreshAfterChange(getToken: TokenGetter): void {
+  if (changeScheduled) return
+  changeScheduled = true
+  queueMicrotask(() => {
+    changeScheduled = false
+    void refreshUsage(getToken, true)
+  })
 }
 
 export function useUsage(): UsageSnapshot & { refresh: () => Promise<void> } {
@@ -54,17 +70,14 @@ export function useUsage(): UsageSnapshot & { refresh: () => Promise<void> } {
   const state = useSyncExternalStore(subscribe, () => snapshot)
 
   useEffect(() => {
+    if (!authReady) return
     // Sign-in state changed: whatever we showed before belongs to someone else.
-    if (authReady) void refreshUsage(getToken, true)
+    const identityChanged = requestedFor !== isAuthenticated
+    requestedFor = isAuthenticated
+    void refreshUsage(getToken, identityChanged)
   }, [authReady, isAuthenticated, getToken])
 
-  useEffect(
-    () =>
-      onUsageChanged(() => {
-        void refreshUsage(getToken, true)
-      }),
-    [getToken]
-  )
+  useEffect(() => onUsageChanged(() => refreshAfterChange(getToken)), [getToken])
 
   const refresh = useCallback(() => refreshUsage(getToken, true), [getToken])
   return { ...state, refresh }

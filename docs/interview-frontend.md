@@ -38,10 +38,11 @@ Pick one and tell it as symptom, cause, fix, lesson.
 - **Blank browse page** (`913dd6d`). Crawlers saw the prerendered page; people
   saw it vanish. `createRoot` replaces server HTML, and the client had no
   matching route. *Lesson: test the page after JavaScript runs.*
-- **Failed lookup saved to history** (found in review, not fixed yet). After
-  navigation there is one render with the new word and the old `success`
+- **Failed lookup saved to history** (found in review, now fixed). After
+  navigation there was one render with the new word and the old `success`
   state, and an effect acted on it. *Lesson: state must say which input it
-  belongs to.* The strongest of the three once you have fixed it yourself.
+  belongs to.* The fix stores the lookup key in the state. Practise explaining
+  it without notes; it is the strongest of the three.
 
 ### 3. UI inside other people's pages
 
@@ -90,15 +91,14 @@ look at hydration to stop prerendered content flashing.
 
 **How is it tested?**
 Say it plainly: logic is well covered (stream parser, reveal maths, lookup
-client, extension messaging), components only by static rendering. There are no
-interaction or browser tests, and several bugs in the review are exactly the
-kind those would catch. Next: Testing Library for the search box and
-favorites, and one Playwright path for a lookup.
+client, extension messaging). Testing Library covers the interactions that had
+bugs: search box, favorites, history, navigation. There are no browser tests
+yet; one Playwright path for a lookup is next.
 
 **How accessible is it?**
-Focus styles, labels, reduced motion and `lang` are in place. Known gaps: the
-combobox does not announce the active option, streamed results are not
-announced, and two colours miss AA contrast.
+Focus styles, labels, reduced motion, `lang`, AA contrast for the main colours,
+a combobox that announces the active option, and one announcement per result.
+It has not had a full audit or been tested with screen reader users.
 
 **When would you announce streamed text to a screen reader?**
 Not on every snapshot; that would be constant noise. Announce "loading", then
@@ -134,5 +134,5 @@ you built and one you would now do differently.
 - Do not quote user numbers, load times or Lighthouse scores: none have been
   measured here. The bundle sizes are real; rerun `npm run build` before
   quoting them.
-- Say "I found" about the review only for bugs you can reproduce, and "I fixed"
-  only for ones you have fixed.
+- The review and its fixes were done with an AI agent too. Claim a bug as your
+  story only once you can explain its cause and fix without notes.
