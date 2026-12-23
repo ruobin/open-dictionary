@@ -970,7 +970,9 @@ flowchart TD
 - **Routing.** `/word/:term?from=&to=` is the product. The URL is the source of
   truth for what is being looked up; `WordPage` reads it and hands it to
   `useDictionary`.
-- **State.** There is no global store. `DictionaryApp` calls `useUserData` and
+- **State.** There is no state library. The usage quota is the one shared
+  store, a module-level snapshot read through `useSyncExternalStore`
+  (`useUsage`). `DictionaryApp` calls `useUserData` and
   `useFavorites` once and passes the results down as props, so the sidebar and
   the word page see the same history and favorites.
 - **`useDictionary`** owns one lookup: `idle → loading → success | error`.

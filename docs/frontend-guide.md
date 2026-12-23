@@ -1,0 +1,348 @@
+# Frontend study guide
+
+A guided read of the web app (`src/`) and the browser extension
+(`extension/src/`), written for someone who wants to explain this code, not
+just run it. It goes deeper than stages 5, 10 and 11 of the
+[learning guide](./learning-guide.md). To rehearse the answers aloud, use
+[interview-frontend.md](./interview-frontend.md).
+
+Reviewed at commit `47ffe4a`. Line numbers drift; function names mostly do not.
+
+**How to use it.** Do parts 1 to 4 in order: they are one story, a word going
+from the URL to the screen. Parts 5 to 8 stand alone. Part 9 lists real bugs,
+and fixing them is the best exercise here. Answer each question before opening it.
+
+## The frontend in seven sentences
+
+1. It is a client-rendered React 18 app: Vite, React Router 6, plain CSS, and
+   no state, data-fetching, i18n or component library.
+2. The URL says which word is shown; everything else is derived from it.
+3. Hooks own state, `src/api/` owns the network, components render.
+4. A lookup is a small state machine: `idle → loading → success | error`.
+5. While loading, the state can already hold a partial entry, so one component
+   renders both a half-written and a finished answer.
+6. Streaming can fail without the lookup failing: it falls back to plain JSON.
+7. The extension shows the same data in someone else's page, so it needs
+   Shadow DOM, message passing and a service worker.
+
+---
+
+## 1. Boot and the component tree
+
+**Read** `src/main.tsx`, `src/App.tsx`, `src/components/ErrorBoundary.tsx`.
+
+```
+StrictMode > ErrorBoundary > BrowserRouter > I18nProvider > Auth0Provider > App
+```
+
+The nesting is a dependency order. The Auth0 wrapper calls `useNavigate`, so it
+must be inside the router. `ErrorBoundary` sits outside i18n so it can catch an
+i18n failure, which is why its text is hardcoded English.
+
+`App` picks one of two trees: `/admin/*` is a `lazy()` import with its own CSS;
+everything else is `DictionaryApp`, which calls `useUserData` and
+`useFavorites` once and passes the results down.
+
+<details><summary>Why override <code>onRedirectCallback</code>?</summary>
+
+Auth0's default calls `history.replaceState`. That changes the address bar, but
+React Router never hears about it and keeps rendering the old route. Calling
+`navigate()` updates both.
+</details>
+
+<details><summary>What does an error boundary not catch?</summary>
+
+Errors in event handlers, in async code, and in the boundary itself. It catches
+errors thrown while rendering, in lifecycle methods and in effects. That is why
+lookup failures are state (`status: 'error'`) rather than thrown errors.
+</details>
+
+## 2. One lookup, from URL to state
+
+**Read** `src/pages/WordPage.tsx`, `src/hooks/useDictionary.ts`,
+`src/hooks/useAccessToken.ts`.
+
+`WordPage` reads `:term`, `from` and `to`, and passes them to `useDictionary`.
+The core of that hook is worth being able to write from memory:
+
+```ts
+useEffect(() => {
+  let cancelled = false
+  const controller = new AbortController()
+  setState({ status: 'loading', ... })
+  lookupWordStream(word, src, tgt, { signal: controller.signal, onPartial })
+    .then((data) => { if (!cancelled) setState({ status: 'success', data }) })
+    .catch((error) => { if (!cancelled) setState({ status: 'error', error }) })
+  return () => { cancelled = true; controller.abort() }
+}, [word, src, tgt])
+```
+
+- **Two guards, two jobs.** `abort()` stops the network work. `cancelled` stops
+  a late callback from writing state. You need the flag because a promise that
+  has already resolved cannot be aborted.
+- **Stable callbacks.** `getToken` is an effect dependency. If its identity
+  changed on every render, every render would restart the lookup.
+  `useAccessToken` keeps the latest Auth0 values in a ref and returns a
+  `useCallback` with no dependencies: stable identity, fresh values.
+- **Waiting for auth.** The first lookup waits up to one second for Auth0 to
+  load. Without that, a signed-in user's first request would go out anonymous.
+
+<details><summary>StrictMode runs effects twice in development. Why is that harmless here?</summary>
+
+React mounts, cleans up, and mounts again. The cleanup aborts the first request
+and mutes its callbacks, so only the second one counts. StrictMode exists to
+expose effects whose cleanup is missing.
+</details>
+
+<details><summary>On <code>/word/run</code> you navigate to <code>/word/walk</code>. What does the first render contain?</summary>
+
+`word = 'walk'` with the state for *run*, still `success`. Effects run after
+the commit, so there is one render where props and state disagree. That gap
+causes bug 1 in part 9.
+</details>
+
+## 3. The data layer: cache, stream, fallback
+
+**Read** `src/api/dictionary.ts`, `shared/sse.ts`, then the `it(...)` titles in
+`src/api/dictionary.test.ts`.
+
+`lookupWordStream` in order:
+
+1. Read `localStorage`. The key is `dict:v1:<from>:<to>:<word>`, with a 30-day
+   limit. A hit returns at once and sends an analytics beacon.
+2. Attach the access token if there is one, waiting at most 3 seconds.
+3. `fetch` the SSE endpoint with a 30-second timeout.
+4. Pass each `partial` event to `onPartial`; keep the `done` payload.
+5. No stream route, wrong content type, or a dropped connection: call the plain
+   JSON endpoint instead.
+
+- **Why not `EventSource`?** It cannot send an `Authorization` header, and it
+  reconnects by itself, which is wrong for a request that costs money.
+  `fetch` with a `ReadableStream` gives headers, abort and status codes.
+- **Chunks are not messages.** A network chunk can end in the middle of a line,
+  or of a UTF-8 character. `readSse` buffers until a newline and uses
+  `TextDecoder` with `{ stream: true }`. The tests cut the stream every 17
+  bytes to prove it.
+- **Typed errors.** `LookupError.code` lets the page choose its message without
+  matching strings. A 429 is not retried through the fallback.
+- **Storage can throw.** Private mode and full quotas make `localStorage`
+  throw, so every access is wrapped and treated as optional.
+
+<details><summary>Why does the timeout start after the token is fetched?</summary>
+
+A slow silent sign-in would otherwise use up the lookup's 30 seconds.
+</details>
+
+<details><summary>Why <code>sendBeacon</code> for the cache-hit ping?</summary>
+
+It is queued by the browser and survives the page being closed. The fallback is
+`fetch` with `keepalive: true`.
+</details>
+
+## 4. Streaming UI: from bursts to smooth text
+
+**Read** `shared/liveReveal.ts`, `src/components/LiveText.tsx`,
+`src/components/WordEntry.tsx`, `src/components/PosSection.tsx`.
+
+Snapshots arrive roughly every 60 ms and contain the whole entry so far.
+Rendering them directly would look jerky, so `LiveText` reveals new characters
+frame by frame:
+
+- `nextShown` is pure maths: at least 90 characters per second, faster when it
+  is behind. Being pure, it is tested without a browser.
+- The number of visible characters lives in a ref, because the animation loop
+  needs the current value without restarting the effect. A `useReducer` counter
+  forces the re-render.
+- Only the small `LiveText` component re-renders per frame, not the entry.
+- `safeSlice` never cuts an emoji in half (surrogate pairs).
+- Cache hits and `prefers-reduced-motion` skip the animation.
+
+**Keys matter here.** `WordEntry` has `key={word}`: same word keeps the
+instance, so the animation continues when `loading` becomes `success`; a new
+word remounts and starts clean. Lists inside use the array index as key. That
+is usually discouraged, but these lists only grow at the end and their text
+changes while streaming. A key based on the text would remount the item on
+every snapshot and restart its animation.
+
+<details><summary>Why <code>requestAnimationFrame</code> and not <code>setInterval</code>?</summary>
+
+It runs once per painted frame and pauses in background tabs. The code
+multiplies by elapsed time, so the speed is the same at 60 and 120 Hz, and it
+caps that time at 250 ms so a paused tab does not jump.
+</details>
+
+<details><summary>Why hide "more examples" while streaming?</summary>
+
+It sends the definition to the server, which checks it against the cached
+entry. A half-written definition would never match.
+</details>
+
+## 5. State: five kinds, five homes
+
+**Read** `src/hooks/useUserData.ts`, `useFavorites.ts`, `useUsage.ts`,
+`src/api/usage.ts`, `src/components/SearchBar.tsx`.
+
+| Kind | Example | Where it lives |
+|---|---|---|
+| Navigation | word, language pair, browse page | URL |
+| Server data, one page | the entry | `useDictionary` |
+| Server data, shared | history, favorites | hook in `DictionaryApp`, passed as props |
+| Server data, many distant readers | usage quota | module-level store in `useUsage` |
+| App-wide values | locale and `t()` | React context |
+
+- **`useUsage` is a hand-made store.** A module variable holds the snapshot, a
+  `Set` holds subscribers, and `useSyncExternalStore` connects React to it
+  without tearing (two components showing different values in one render).
+  `getSnapshot` must return the same object until something changes, or React
+  loops forever.
+- **Autocomplete** needs three things: a 150 ms debounce, an abort of the
+  previous request, and `userTypedRef` so the list opens only when the user
+  typed, not when the value came from the URL.
+- **`onMouseDown`, not `onClick`, on suggestions.** The input's `blur` closes
+  the list before a click would arrive. `mousedown` comes first, and
+  `preventDefault` keeps the focus in the input.
+- **Login round trip.** Clicking the star while signed out stores the word in
+  `sessionStorage`, redirects, and applies it on return.
+
+<details><summary>When would you add TanStack Query or Zustand?</summary>
+
+TanStack Query when more screens need caching, retries, deduplication and
+invalidation; the admin pages already repeat the same loading and error code.
+A client store is harder to justify, since very little state is purely client
+state and shared.
+</details>
+
+## 6. Styling, themes, i18n, accessibility
+
+**Read** the top 80 lines and the media queries of `src/styles/app.css`,
+`src/hooks/useTheme.ts`, `src/i18n/I18nContext.tsx`.
+
+- **Themes are CSS variables.** The OS preference is applied by a media query
+  before any JavaScript runs. An explicit choice sets `data-theme` on `<html>`.
+  Someone whose saved choice differs from their OS can see a brief flash,
+  because the CSP forbids the usual inline script. An external blocking script
+  or a cookie would fix it.
+- **i18n is typed.** `TranslationKey` is `keyof typeof en`, and the other
+  languages are `Record<TranslationKey, string>`, so a missing translation is a
+  compile error. The limits: no plural rules, and all four languages ship to
+  everyone.
+- **Layout** is a two-column grid that becomes one column at 860 px, with
+  `100dvh` and safe-area insets for phones.
+- **Accessibility done:** `:focus-visible`, `aria-pressed` on the star, labels
+  on icon buttons, `<html lang>`, reduced motion. Not done: see part 9.
+
+[ui-i18n-and-themes.md](./ui-i18n-and-themes.md) has the design, but two of its
+statements are out of date: the toggle now switches only between light and dark
+once used, and prerendered pages are replaced, not hydrated.
+
+## 7. Performance, SEO, security
+
+**Read** `vite.config.ts`, `scripts/render.ts` (`injectPage`), `nginx.conf`.
+
+Production build, gzipped:
+
+| Chunk | Size | Loaded |
+|---|---:|---|
+| `react` (React, DOM, Router) | 51.8 kB | always |
+| `auth` (Auth0 SDK) | 54.0 kB | always |
+| `index` (app code, 4 languages) | 33.3 kB | always |
+| CSS | 4.9 kB | always |
+| `admin` | 20.0 kB | only on `/admin` |
+
+First load is about 140 kB of JavaScript, and the largest piece is the login
+SDK, which anonymous visitors do not need straight away.
+
+- **Vendor chunks** keep their hash when only app code changes, so returning
+  visitors download less. nginx caches hashed files for a year.
+- **Prerendering, not SSR.** A deploy-time script writes static HTML for cached
+  words. React then uses `createRoot`, which throws that HTML away and renders
+  again. Crawlers get content without costing an LLM call; a real visitor may
+  see the content replaced by "Loading…" before it returns. Hydration would
+  avoid this, but needs the entry embedded in the page and a first render that
+  matches the HTML exactly.
+- **XSS.** React escapes all text, nothing uses `dangerouslySetInnerHTML`, the
+  dictionary link is checked for `http(s)`, and the CSP allows only same-origin
+  scripts. That matters more because Auth0 tokens are in `localStorage`, where
+  any injected script could read them.
+- **The admin gate in the browser is only for convenience.** The server checks.
+
+## 8. The browser extension
+
+**Read** in `extension/src/`: `shared/messages.ts`,
+`content/selectionListener.tsx`, `shared/lookupStream.ts`,
+`background/streamPort.ts`, `background/serviceWorker.ts`,
+`background/audioPlayer.ts`.
+
+```
+content script (host page)  --Port-->  service worker  --fetch/SSE-->  API
+ icon and card in Shadow DOM            cache, auth, settings
+                                              |
+                                              +--> offscreen document (audio)
+```
+
+- **Shadow DOM** keeps the page's CSS out and ours in. Events crossing the
+  boundary are retargeted, so the outside-click check uses `composedPath()`.
+- **React without an app.** The content script creates two roots and calls
+  `root.render()` again with new props; plain module variables hold the state.
+- **A `Port` instead of `sendMessage`,** because a stream has many replies.
+  Closing the card disconnects the port, which aborts the fetch in the worker.
+- **The worker can be shut down at any time.** Anything that must survive is in
+  `chrome.storage`. If the port drops mid-lookup, the client repeats the lookup
+  as a one-shot message.
+- **`return true` in `onMessage`** keeps the reply channel open for an async
+  answer. Forgetting it is the classic extension bug.
+- **Audio in an offscreen document,** because a strict host page's CSP blocks
+  media from the pronunciation CDN even when our script asks for it.
+
+Cost to know: the content script matches `<all_urls>` and loads React, about
+50 kB gzipped (local build of 2026-10-29), on every page. Drawing the icon in
+plain DOM and importing React on the first click would remove most of it.
+
+---
+
+## 9. Review findings
+
+Bugs 1 to 8 were reproduced by running the real hooks and components in jsdom.
+The rest come from reading the code or from calculation. None are fixed yet.
+
+| # | Finding | Where | Direction |
+|---|---|---|---|
+| 1 | Navigating from a found word to a missing one adds the missing word to history. The effect sees the new word with the old `success` | `WordPage`, `useDictionary` | Store the lookup key in the state; treat a mismatch as `loading` |
+| 2 | Favorite updates are never rolled back when the request fails | `useFavorites.toggle` | Undo in `catch` |
+| 3 | The favorite request is sent inside a `setState` updater. Updaters must be pure; StrictMode runs them twice, so development sends two POSTs | `useFavorites.toggle` | Move the request out of the updater |
+| 4 | Pressing Enter within 150 ms of typing on a word page: the suggestion list opens again over the result | `SearchBar` | Ignore the response after submit |
+| 5 | An aborted suggestion request resolves to `[]`, which closes the open list while the user is still typing | `fetchSuggestions`, `SearchBar` | Skip results whose signal is aborted |
+| 6 | A word looked up before server history arrives is overwritten by it. Changes made in the last 500 ms before leaving are also lost | `useUserData` | Merge on load; flush on `pagehide` |
+| 7 | An unknown URL shows an empty content area | `App.tsx` | Add a `path="*"` route |
+| 8 | Two components using `useUsage` cause two requests: every caller passes `force`, so the 2-second guard never applies. The desktop and mobile theme buttons also hold separate state | `useUsage`, `useTheme` | Force only when identity changes; share theme state |
+| 9 | Collocation and word-family links drop the language pair, so a Spanish entry links to an English lookup | `wordHref`, `WordEntry` | Pass `from` (and `to`) |
+| 10 | The typo suggestion is a plain `<a href>`, so it reloads the whole app | `WordPage` | Use `<Link>` |
+| 11 | The search combobox never sets `aria-activedescendant`, so screen readers do not hear the highlighted option. Results are not announced either, and audio labels are English only | `SearchBar`, `WordPage`, `AudioButton` | Option ids and a polite live region |
+| 12 | Contrast below WCAG AA (4.5:1): light `--muted` text is 3.6:1, a hovered primary button in dark mode is 2.4:1 | `app.css` | Adjust two tokens |
+| 13 | No component interaction tests, no browser tests, and no ESLint, although the code has an `eslint-disable` comment for the hooks rule | tooling | Testing Library, one Playwright path, `eslint-plugin-react-hooks` |
+
+## 10. Exercises
+
+Use a branch, and write the failing test first where you can.
+
+1. **Fix bug 1.** Smallest change, biggest lesson. Explain why adding
+   another `setState` inside an effect cannot fix it.
+2. **Fix bugs 2 and 3 together.** Then explain why the two requests appear
+   only in development.
+3. **Fix bugs 4 and 5.** Describe the race on a timeline first.
+4. **Make the combobox accessible** and try it with VoiceOver (Cmd+F5).
+5. **Rebuild `useDictionary` from an empty file**, then compare.
+6. **Rewrite `useDictionary` with `useReducer`** and a discriminated union, so
+   "success with no data" cannot be represented. `Popup.tsx` in the extension
+   already types its state this way.
+7. **Load the Auth0 SDK later** and measure the change with `npm run build`.
+
+## Ready when you can
+
+- [ ] draw the path of a lookup from URL to pixels, including both caches
+- [ ] write the cancellable fetch effect from memory
+- [ ] explain why index keys are right in `WordEntry`
+- [ ] say why `EventSource` was not used
+- [ ] explain `useSyncExternalStore` and tearing in two sentences
+- [ ] describe prerendering against SSR and hydration, and what this app loses
+- [ ] explain three bugs from part 9 and their fixes without notes
