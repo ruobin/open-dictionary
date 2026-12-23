@@ -40,7 +40,7 @@ Everything below is detail on one of those sentences.
 npm install
 docker compose up -d mongo         # see README for exposing it to a host-run API
 npm run dev:all                    # web on :5173, API on :3001
-npm test                           # 782 tests, about 10 seconds
+npm test                           # 785 tests, about 10 seconds
 ```
 
 Three habits that pay off throughout:
