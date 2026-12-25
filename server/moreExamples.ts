@@ -20,7 +20,7 @@ import { identify, identityOf, rateLimitKey } from './usage/principal'
  * sense, optionally constrained by topic and/or CEFR level. Cached under its
  * own key (word + sense + constraints) separately from the main translation
  * cache, since it's a different, more speculative shape (an examples list,
- * not a full entry) and doesn't need the same 1-year TTL story.
+ * not a full entry) and expires after 90 days, unlike cache entries, which are permanent.
  */
 const LANGUAGE_CODES = new Set(LANGUAGES.map((l) => l.code))
 const CEFR_LEVELS = new Set(['A1', 'A2', 'B1', 'B2', 'C1', 'C2'])

@@ -28,6 +28,8 @@
 
 **Goals**
 1. Persist every successful response to MongoDB, keyed by its request dimensions + the provider that produced it.
+> **Changed 2026-12-26:** entries no longer expire. The 1-year TTL described below was removed.
+
 2. Serve identical future requests directly from the DB (read-through cache), TTL = **1 year**.
 3. **LLM is the primary provider**, behind a **vendor-agnostic** interface — switching OpenAI↔Anthropic↔Gemini is a config change, not a code change.
 4. **Dictionary API is a fallback** invoked only when the LLM tier errors (network/4xx/5xx/timeout).

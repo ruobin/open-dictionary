@@ -136,9 +136,8 @@ const LLM_DEBUG = /^(1|true|yes|on)$/i.test(process.env.LLM_DEBUG ?? '')
  * shape changes, or the LLM prompts (`server/providers/llm/prompts.ts`) or
  * the parsed schema (`server/providers/llm/parse.ts`) change in a way that
  * would produce a different cached result for the same input — otherwise the
- * change is invisible for up to the 1-year cache TTL.
- * Old-version cache docs are left to TTL-expire rather than eagerly purged
- * (see docs/design-translation-cache.md §2).
+ * change is invisible for words already cached, because entries never expire.
+ * Old-version cache docs stay in the collection, unreachable, until deleted.
  */
 export const CACHE_VERSION = 'v3'
 
@@ -563,7 +562,7 @@ async function doTranslate(
         }
 
         // Partial answers (extras call failed) are served but never cached —
-        // caching would freeze the missing sections in for the cache TTL.
+        // caching would freeze the missing sections in for good.
         if (!result.incomplete) {
           const firstEntries = entries
           enqueueWrite(() => cacheSetSafe(cache, req, firstEntries, 'llm', client))

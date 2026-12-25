@@ -12,8 +12,8 @@ import type { DictionaryEntry } from '../translate'
  * metadata: bumping it changes the `_id`, so old entries become unreachable
  * cache misses instead of being silently overwritten. This is what lets a
  * prompt/schema change actually take effect instead of serving a frozen
- * pre-change entry for up to the 1-year TTL (to-do §2). Old-version docs are
- * left to TTL-expire rather than eagerly purged (cheap, no ops step needed).
+ * pre-change entry forever (to-do §2). Entries never expire, so old-version
+ * docs stay in the collection, unreachable, until someone deletes them.
  */
 export interface TranslationDoc {
   _id: string

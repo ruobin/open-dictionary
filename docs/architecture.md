@@ -393,11 +393,11 @@ a JSON body.
 |---|---|---|---|---|
 | Client | `localStorage` (web), `chrome.storage.local` (extension) | `dict:v1:<from>:<to>:<word>` | 30 days | Instant repeat lookups with no request at all. A hit sends a fire-and-forget `POST /api/activity-ping` so the lookup still shows up in the activity log. |
 | In-flight | `Map` in the API process | `<from>\|<to>\|<word>` | Until the lookup and its background writes finish | Concurrent requests for the same uncached word share one LLM call. |
-| Server | Mongo `translations` | `sha1(from\|to\|word\|version)` | 1 year (TTL index on `fetchedAt`) | The shared, durable store. A hit costs no tokens and no quota. |
+| Server | Mongo `translations` | `sha1(from\|to\|word\|version)` | Permanent | The shared, durable store. A hit costs no tokens and no quota. |
 
 `version` is `CACHE_VERSION` (currently `v3`). It is part of the key, so
 bumping it makes every old entry unreachable at once. That is how a prompt or
-schema change takes effect without a migration; old documents simply expire.
+schema change takes effect without a migration; old documents stay behind, unreachable.
 
 ### 7.3 In-flight dedup
 
@@ -550,7 +550,7 @@ in `runTranslate`, which all three adapters call.
 ### 8.1.1 Guardrails around the model
 
 The model has no tools and takes no actions; all it can do is write text. That
-text is cached for a year and published, so both what goes in and what comes
+text is cached permanently and published, so both what goes in and what comes
 out are constrained.
 
 | Guard | Where | What it does |
@@ -796,7 +796,7 @@ erDiagram
         array entries "DictionaryEntry list, served as is"
         string source "llm or dict"
         string version "CACHE_VERSION"
-        date fetchedAt "TTL 1 year"
+        date fetchedAt "never expires"
         object createdBy "ip, sub, device, channel, at"
     }
     favorites {

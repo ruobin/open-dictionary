@@ -122,7 +122,7 @@ but not raised.
 
 ## Stage 2 — The cache and the database
 
-**Goal:** understand what is stored, under what key, and how it expires.
+**Goal:** understand what is stored, under what key, and what expires.
 
 **Read**
 
@@ -144,15 +144,16 @@ but not raised.
   how `createdBy` survives later rewrites.
 - *TTL index.* An index with `expireAfterSeconds` makes MongoDB delete
   documents on its own once a date field is old enough. This codebase uses it
-  for all retention, with no cleanup jobs.
+  for all retention, with no cleanup jobs. `translations` is the exception: it
+  has no TTL, because each entry was paid for once and stays useful.
 - *Versioned cache key.* `CACHE_VERSION` is part of the hash. Changing it
   orphans every existing entry at once.
 
 **Try it**
 
 In `mongosh`: `db.translations.getIndexes()`, then look at one document and
-match each field to the `TranslationDoc` interface. Find `fetchedAt` and work
-out the date it will expire.
+match each field to the `TranslationDoc` interface. Find the collections whose
+indexes have `expireAfterSeconds`, and check that `translations` has none.
 
 **Check yourself**
 
