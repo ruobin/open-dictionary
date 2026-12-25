@@ -1,9 +1,8 @@
-import { MongoClient, type Db } from 'mongodb'
+import { MongoClient, type Collection, type Db } from 'mongodb'
 
 let client: MongoClient | null = null
 let database: Db | null = null
 
-const TRANSLATION_TTL_SECONDS = 365 * 24 * 60 * 60 // 1 year (design doc §6)
 const MORE_EXAMPLES_TTL_SECONDS = 90 * 24 * 60 * 60 // 90 days — more speculative/long-tail than the main cache
 
 // Admin portal (docs/design-admin-portal.md §4, retention confirmed §17 Q4).
@@ -33,26 +32,41 @@ export function getMongoDb(): Db | null {
   return database
 }
 
-async function ensureIndexes(db: Db): Promise<void> {
-  // Dict cache: unique per (word, sourceLang, targetLang, version) + TTL on fetchedAt.
-  // `version` was added to the key (to-do §2) so prompt/schema bumps get a fresh
-  // cache slot instead of serving a frozen pre-bump entry for the full TTL.
-  const translations = db.collection('translations')
+/** Closes the connection so a script can exit; the server never calls it. */
+export async function closeMongo(): Promise<void> {
+  await client?.close()
+  client = null
+  database = null
+}
+
+async function dropIndexIfExists(collection: Collection, name: string): Promise<void> {
   try {
-    await translations.dropIndex('translations_key')
+    await collection.dropIndex(name)
   } catch (err) {
     // Nothing to drop: the old index is already gone, or this is a new, empty
     // database and the collection doesn't exist until the first createIndex.
     const codeName = (err as { codeName?: string })?.codeName
     if (codeName !== 'IndexNotFound' && codeName !== 'NamespaceNotFound') throw err
   }
+}
+
+async function ensureIndexes(db: Db): Promise<void> {
+  // Dict cache: unique per (word, sourceLang, targetLang, version) + sort index on fetchedAt.
+  // Entries never expire: they are paid for once and kept.
+  // `version` was added to the key (to-do §2) so prompt/schema bumps get a fresh
+  // cache slot instead of serving a frozen pre-bump entry forever.
+  const translations = db.collection('translations')
+  await dropIndexIfExists(translations, 'translations_key')
+  // Until 2026-12-26 this index deleted entries a year after they were written.
+  await dropIndexIfExists(translations, 'translations_ttl')
   await translations.createIndex(
     { word: 1, sourceLang: 1, targetLang: 1, version: 1 },
     { unique: true, name: 'translations_key_v2' }
   )
   await translations.createIndex(
-    { fetchedAt: 1 },
-    { expireAfterSeconds: TRANSLATION_TTL_SECONDS, name: 'translations_ttl' }
+    // Descending, so it never clashes with the old TTL index if an older image is rolled back to.
+    { fetchedAt: -1 },
+    { name: 'translations_fetched_at' }
   )
   // Autocomplete (to-do §6): prefix scan over cached words for a given source
   // language, e.g. { sourceLang: 'en', word: /^ser/ }.

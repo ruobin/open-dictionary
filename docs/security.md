@@ -82,7 +82,7 @@ without deliberately configuring it.
 ## LLM guardrails (added 2026-11-25)
 
 The lookup text is typed by anonymous visitors and placed in an LLM prompt, and
-the answer is cached for a year and published as static pages. The model has no
+the answer is cached permanently and published as static pages. The model has no
 tools, so prompt injection can only change *text* — but that text is content on
 this site.
 

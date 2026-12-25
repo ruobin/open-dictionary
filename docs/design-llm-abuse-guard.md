@@ -129,7 +129,7 @@ most 180 days. Therefore:
   (`uaForStorage()`): in `activity_log.ua` and `createdBy.ua`. People get only
   the parsed device summary. (Human UAs logged during the first deploy on
   2026-10-30 were removed.)
-- **Creator IPs expire after 180 days.** Cache entries live for up to 1 year,
+- **Creator IPs expire after 180 days.** Cache entries are permanent,
   so `expireEntryCreatorIps()` runs at API boot and daily, removing
   `createdBy.ip`/`ua` from entries created more than 180 days ago while keeping
   device/channel/time. The UI shows "IP expired".

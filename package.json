@@ -19,6 +19,7 @@
     "llm:ping": "tsx scripts/llm-ping.ts",
     "prerender": "tsx scripts/prerender.ts",
     "prerender:prod": "docker compose run --rm --no-deps --user root -v \"$PWD/scripts:/app/scripts\" -v \"$PWD/dist:/app/dist\" -e PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-https://dict.ai-dictionary.org} api node --import tsx scripts/prerender.ts",
+    "warm:prod": "docker compose run --rm --no-deps -v \"$PWD/scripts:/app/scripts:ro\" api node --import tsx scripts/warm-cache.ts",
     "deploy:prod": "bash scripts/deploy-prod.sh",
     "deploy:api": "bash scripts/deploy-prod.sh api",
     "deploy:web": "bash scripts/deploy-prod.sh web",

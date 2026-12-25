@@ -329,7 +329,7 @@ server/
   usage/          Usage metering, pricing, reservations, UTC windows, account verification,
                   settings, alerts and /api/usage/* routes
   cache/
-    translationCache.ts   Cache for lookup results (TTL 1 year)
+    translationCache.ts   Cache for lookup results (permanent)
   providers/
     llm/
       types.ts          LlmProvider interface + error types
@@ -425,6 +425,7 @@ Non-npm operational scripts (not run via npm):
 | File | What it does |
 |---|---|
 | `scripts/mongodb-backup.sh` | Dump the DB to a gzip archive; keep only the latest backup |
+| `scripts/warm-cache.ts` | `npm run warm:prod` on the host: pre-generates common words (en→en, en→zh) and repairs bad cache entries. Dry run by default, `-- --apply` to write; `-- --audio --apply` adds missing pronunciation audio within Merriam-Webster's daily limit |
 | `scripts/backfill-entry-creators.ts` | One-time, idempotent: fill `translations.createdBy` ("Added by") from `activity_log`. Dry run by default, `--apply` to write; run in the API container (see [docs/design-llm-abuse-guard.md](docs/design-llm-abuse-guard.md) §4) |
 | `scripts/open-dictionary-backup.cron` | Cron schedule — Monday 02:00 UTC (APAC Monday morning) |
 
@@ -546,7 +547,7 @@ The server connects to MongoDB via `MONGODB_URI`. For production, point it at a 
 - Every nginx vhost that proxies `/api/` **must** send `X-Forwarded-For`; otherwise the API (with `TRUST_PROXY=1`) sees all of that domain's visitors as the docker gateway IP, sharing one rate limit and budget.
 - Request body limit is 64 KB.
 - Stack traces are only served in `NODE_ENV=development`.
-- Lookup results are cached in MongoDB for **1 year** (TTL index); subsequent lookups of the same (word, sourceLang, targetLang) skip the LLM entirely.
+- Lookup results are cached in MongoDB **permanently** (no TTL); subsequent lookups of the same (word, sourceLang, targetLang) skip the LLM entirely.
 - Auth0 Management API writes are debounced 500 ms on the client to stay well under Auth0 rate limits.
 
 ### Backups
