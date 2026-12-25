@@ -270,15 +270,18 @@ try {
     for (const [i, batch] of batches.entries()) {
       if (stopping) break
       const failedBefore = failures.length
+      const doneBefore = done
       await runPool(batch, concurrency, runJob)
       const failed = failures.slice(failedBefore)
+      // Fewer than batch.length when the run was stopped partway through.
+      const tried = done - doneBefore
       const perMin = done / ((Date.now() - started) / 60_000)
       console.log(
-        `[warm] batch ${i + 1}/${batches.length} (${batch[0].word} … ${batch[batch.length - 1].word}): ${batch.length - failed.length}/${batch.length} stored; ` +
+        `[warm] batch ${i + 1}/${batches.length} (${batch[0].word} … ${batch[batch.length - 1].word}): ${tried - failed.length}/${batch.length} stored${tried < batch.length ? `, ${batch.length - tried} not tried` : ''}; ` +
           `${perMin.toFixed(0)}/min, ${((queue.length - done) / perMin).toFixed(0)} min left` +
           (failed.length > 0 ? `; failed: ${failed.slice(0, 10).join(', ')}` : '')
       )
-      if (failed.length > batch.length * MAX_BATCH_FAILURE_SHARE) {
+      if (failed.length > tried * MAX_BATCH_FAILURE_SHARE) {
         console.error('[warm] too many failures in this batch, stopping')
         process.exitCode = 1
         break
