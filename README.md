@@ -18,7 +18,7 @@ A bilingual dictionary + translation app. Look up a word or expression in a sour
 - **"More examples like this"** (`/api/more-examples`) — per-sense follow-up LLM call, optionally constrained by topic/CEFR level (cached 90 days). The `definition` must be a sense of the word's cached entry; anything else is refused with `400 unknown_sense`
 - **Report an entry** (`/api/report`) — one-click quality flag on any entry, triaged in the admin portal
 - **Favorites & history** — Auth0-backed, language-pair scoped, synced across devices
-- **Usage allowances** — usage chip and quota panels show anonymous / verified-account allowances; email verification can be resent and refreshed in-app (`/api/usage/me`, `/api/usage/verify-email/*`). Cached words remain free; payments and paid-credit checkout are not implemented yet.
+- **Usage allowances & Buy Me a Coffee membership** — usage chip and quota panels show anonymous / verified-account / member allowances; email verification can be resent and refreshed in-app (`/api/usage/me`, `/api/usage/verify-email/*`). Cached words remain free. When PayPal is configured, a **Buy me a coffee** button appears in the header, `/about`, and quota panels (`/api/payments/*`, server-side PayPal Orders API v2 redirect — zero third-party scripts or CSP changes). Signed-in users whose cumulative captured PayPal tips exceed `$1.00` automatically unlock lifetime **Member** status (`100` new words/day by default, bypassing the `$5/mo` shared free budget).
 - **UI i18n + dark/light themes** ([docs/ui-i18n-and-themes.md](docs/ui-i18n-and-themes.md))
 - **Browser extension** (`extension/` — separate build; see [extension/README.md](extension/README.md)) — Chrome/Firefox popup lookup against the same API
 
@@ -29,7 +29,7 @@ A bilingual dictionary + translation app. Look up a word or expression in a sour
 - **LLM fusion** — optionally pair a *secondary* provider/model with the primary; uncached lookups routed to this fusion pair call both in parallel and answers with whichever finishes first. The two answers are then merged (the **primary model** folds paraphrased definitions and drops near-duplicate examples; a deterministic code merge is the fallback) **in the background**, and the merged entry overwrites the cached one for every later lookup — so the merge never makes a user wait. Graceful degradation — if one provider fails the other stands alone. Configured on the Overview page.
 - **Latency lab** — on-demand multi-provider benchmarks with history and compare mode
 - **Playground** — direct LLM lookups (cache bypassed) to compare raw model output side-by-side before promoting a model
-- **Usage & budget** — usage/cost summaries, daily/monthly free-tier budgets, enforcement mode, account allowances and overrides; provider token pricing is configurable under Providers
+- **Usage & budget** — usage/cost summaries, daily/monthly free-tier budgets, enforcement mode, account allowances/plans (`free`, `member`, `unlimited`), recent PayPal donations (`/api/admin/payments`); provider token pricing is configurable under Providers
 - **Metered model routing** — non-owner generations default to the primary model alone, with an optional dedicated provider or owner-model routing; owner lookups can retain fusion
 - **Entries** — browse/search/delete cached translations, or explicitly regenerate an entry
 - **Reports** — triage user quality reports (dismiss, or delete the offending entry)
@@ -203,8 +203,21 @@ Verify the cache: watch the API logs — the first lookup of a word says *via ll
 | `USAGE_ANON_DAILY_PER_IP` | no | `5` | Free new words per IP (IPv6 /64) per UTC day for anonymous and unverified users; `0` = sign in to generate |
 | `USAGE_ANON_SHARE` | no | `0.5` | Share of today's free budget the IP allowance may use |
 | `USAGE_USER_DAILY_FREE` | no | `20` | Free new words per UTC day for an account with a verified email |
+| `USAGE_MEMBER_DAILY` | no | `100` | Daily new words for a paying member (`totalPaidCents > 100`, lifetime; bypasses the `$5/mo` free budget and free-tier kill switch) |
 | `LLM_DEFAULT_PRICE_IN_PER_MTOK` / `LLM_DEFAULT_PRICE_OUT_PER_MTOK` | no | `1` / `4` | USD per million tokens for models with no price set in **Admin → Providers** |
 | `USAGE_ALERT_WEBHOOK_URL` | no | — | Optional URL budget alerts are POSTed to as JSON |
+
+#### Buy Me a Coffee / PayPal membership (optional)
+
+Leave unset to keep the Buy Me a Coffee button hidden in the UI. Create a REST API app in the PayPal Developer Dashboard and subscribe a webhook at `https://<your-domain>/api/payments/paypal/webhook` to `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.REFUNDED`, and `PAYMENT.CAPTURE.REVERSED`.
+
+| Variable | Required | Default | Notes |
+|---|---|---|---|
+| `PAYPAL_ENV` | no | `sandbox` | `sandbox` or `live` |
+| `PAYPAL_CLIENT_ID` | to enable PayPal | — | PayPal REST app Client ID |
+| `PAYPAL_CLIENT_SECRET` | to enable PayPal | — | PayPal REST app Client Secret |
+| `PAYPAL_WEBHOOK_ID` | for webhooks | — | PayPal Webhook ID used to cryptographically verify `POST /api/payments/paypal/webhook` |
+| `PAYPAL_DEV_MOCK` | no | `0` | Local development only (ignored in production): set `1` to preview the Buy Me a Coffee flow without PayPal credentials |
 
 #### Admin portal (`/admin` — see [docs/design-admin-portal.md](docs/design-admin-portal.md))
 

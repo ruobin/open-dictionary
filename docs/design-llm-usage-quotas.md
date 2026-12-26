@@ -1,6 +1,6 @@
 # Design: LLM usage tiers, quotas & paid credits
 
-**Status:** quotas & usage implemented (2026-11-12, not yet deployed) · payments and credits deferred · **Proposed:** 2026-11-12 · **Decided:** 2026-11-12 (§13) · **As built:** §15
+**Status:** quotas, usage, and PayPal Buy Me a Coffee membership implemented & deployed (2026-12-26) · Stripe prepaid credit packs deferred · **Proposed:** 2026-11-12 · **Decided:** 2026-11-12 (§13) · **As built:** §15–§16
 **Checklist:** [`to-do-llm-usage-quotas.md`](./to-do-llm-usage-quotas.md)
 **Builds on:** [`design-llm-abuse-guard.md`](./design-llm-abuse-guard.md). Its bot refusal, IP
 blocklist, per-minute limits and nginx crawler layers all stay. This doc adds *who* is asking,
@@ -1340,4 +1340,21 @@ have been manual grants. Consequences:
 - Admin UI: `src/pages/admin/Usage.tsx`; `src/components/admin/MeteredSwitcher.tsx`.
 - Web: `src/api/usage.ts`; `src/hooks/{useAccessToken,useUsage}.ts`; `src/components/{UsageChip,QuotaPanel,VerifyEmailCard}.tsx`.
 - Tests: `server/usage/*.test.ts`; `server/translate.usage.test.ts`; `server/providers/llm/usage.test.ts`; the metered-route cases in `server/llm/service.test.ts`; the quota cases in `src/api/dictionary.test.ts` and `extension/src/background/lookupStream.test.ts`.
+
+## 16. Buy Me a Coffee & PayPal membership (2026-12-26)
+
+Instead of Stripe prepaid credit packs (§6), the site launched a simpler **Buy Me a Coffee** donation flow backed by the **PayPal Checkout Orders API v2** (server-side hosted redirect, zero frontend PayPal JS SDK, zero CSP or `Permissions-Policy` changes).
+
+**Product rules:**
+
+- **Visibility:** Hidden everywhere when `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET` are unset (local preview available via `PAYPAL_DEV_MOCK=1`, ignored in production).
+- **Membership threshold:** Strictly more than `$1.00` (`totalPaidCents > 100`, cumulative across tips). Presets are `$2`, `$5`, `$10`, plus custom USD (`$1.00`–`$500.00`). Anonymous visitors can tip too; signed-in users link their Auth0 `sub` via PayPal `custom_id`.
+- **Member quota:** Lifetime `plan: 'member'` granting `memberDailyLimit` new words/day (default `100`, env `USAGE_MEMBER_DAILY`, tunable in **Admin → Usage & budget** without redeploy). Members use the metered model, do not require Auth0 email verification, and **bypass** both the shared `$5/mo` free-tier budget and the free-tier kill switch (`source: 'member'` in `usage_ledger`; over-limit refusal is `member_daily`). Admin `dailyAllowance` overrides still work on top, and `'unlimited'` accounts are never downgraded when tipping.
+- **Idempotency & refunds (standalone Mongo):** `payments` (`_id = orderId`, unique sparse `captureId`, no TTL) flips `created → captured` and `captured → refunded` via single-document conditional `findOneAndUpdate`. Account promotion/clawback runs inside a single-document MongoDB pipeline update (`UsageStore.recordPaymentCredit`). Both `POST /api/payments/paypal/orders/:orderId/capture` (on `/support/return`) and `POST /api/payments/paypal/webhook` (mounted before `express.json()` with PayPal signature verification for `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.REFUNDED`, and `PAYMENT.CAPTURE.REVERSED`) share the same idempotent fulfillment path.
+
+**Code map:**
+
+- Server: `server/payments/{types,store,paypalClient,service,router}.ts`; `server/app.ts` (raw-body webhook + payments router); `server/db.ts` (`payments` indexes); `server/usage/{types,settings,store,meter,router}.ts`; `server/admin/{usage,router}.ts` (`GET /api/admin/payments`).
+- Web: `src/api/payments.ts`; `src/hooks/usePaymentsConfig.ts`; `src/components/{BuyMeCoffeeButton,SupportModal}.tsx`; `src/pages/SupportReturnPage.tsx` (`/support/return`, `/support/cancel`); integrated into `Header.tsx`, `QuotaPanel.tsx`, `UsageChip.tsx`, `AboutPage.tsx`, `src/pages/admin/Usage.tsx`, and `src/i18n/translations.ts` (`en`/`zh`/`ja`/`es`).
+- Tests: `server/payments/{paypalClient,service}.test.ts`; member cases in `server/usage/{meter,router,settings}.test.ts`; `src/components/SupportModal.test.tsx`.
 

@@ -241,6 +241,8 @@ Every request passes `helmet` → CORS allowlist → JSON body parser (64 KB) �
 | `POST /api/report` | none | 10 | no | `report.ts` |
 | `POST /api/activity-ping` | none | 60 | no | `activityPing.ts` |
 | `GET /api/usage/me`, `POST /api/usage/verify-email/*` | optional | 60 / 10 | no | `usage/router.ts` |
+| `GET /api/payments/config`, `POST /api/payments/paypal/orders`, `POST /api/payments/paypal/orders/:orderId/capture` | optional | 15 (writes) | no | `payments/router.ts` |
+| `POST /api/payments/paypal/webhook` | PayPal signature (raw body, before `express.json()`) | none | no | `payments/router.ts` |
 | `GET/POST/DELETE /api/favorites` | required | 120 | no | `favorites.ts` |
 | `GET/PUT /api/user-data` | required | 60 | no | `app.ts` |
 | `/api/admin/*` | required + allowlist | 30 | playground, benchmark, regenerate | `admin/router.ts` |
@@ -808,10 +810,21 @@ erDiagram
     }
     accounts {
         string _id "Auth0 sub"
-        string plan "free or unlimited"
+        string plan "free, member, or unlimited"
         string status "active or blocked"
         int dailyAllowance "optional override"
+        int totalPaidCents "cumulative USD cents paid"
+        date memberSince "when totalPaidCents crossed 100"
         bool emailVerified "cached from Auth0"
+    }
+    payments {
+        string _id "PayPal orderId"
+        string provider "paypal or mock"
+        string captureId "unique sparse"
+        string sub "Auth0 sub or null"
+        int amountCents "USD cents"
+        string status "created, captured, refunded, failed"
+        date createdAt "permanent, no TTL"
     }
     usage_ledger {
         date ts "TTL 180 days"
