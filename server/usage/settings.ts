@@ -8,6 +8,7 @@ import {
   USAGE_FREE_TIER_DAILY_USD,
   USAGE_FREE_TIER_MONTHLY_USD,
   USAGE_FREE_TIER_PACING,
+  USAGE_MEMBER_DAILY,
   USAGE_USER_DAILY_FREE,
 } from '../config'
 import type { EnforcementMode, PacingMode } from './types'
@@ -27,6 +28,7 @@ export interface UsageSettings {
   anonDailyPerIp: number
   anonShare: number
   userDailyFree: number
+  memberDailyLimit: number
   freeTierDailyUsd: number
   freeTierMonthlyUsd: number
   alertWebhookUrl: string | null
@@ -41,6 +43,7 @@ export const USAGE_SETTING_KEYS: readonly UsageSettingKey[] = [
   'anonDailyPerIp',
   'anonShare',
   'userDailyFree',
+  'memberDailyLimit',
   'freeTierDailyUsd',
   'freeTierMonthlyUsd',
   'alertWebhookUrl',
@@ -54,6 +57,7 @@ export function envUsageDefaults(): UsageSettings {
     anonDailyPerIp: USAGE_ANON_DAILY_PER_IP,
     anonShare: USAGE_ANON_SHARE,
     userDailyFree: USAGE_USER_DAILY_FREE,
+    memberDailyLimit: USAGE_MEMBER_DAILY,
     freeTierDailyUsd: USAGE_FREE_TIER_DAILY_USD,
     freeTierMonthlyUsd: USAGE_FREE_TIER_MONTHLY_USD,
     alertWebhookUrl: USAGE_ALERT_WEBHOOK_URL ?? null,
@@ -137,6 +141,7 @@ export function validateUsageSettingsPatch(
   num('anonDailyPerIp', 0, 100_000, true)
   num('anonShare', 0, 1, false)
   num('userDailyFree', 0, 100_000, true)
+  num('memberDailyLimit', 0, 100_000, true)
   num('freeTierDailyUsd', 0, 10_000, false)
   num('freeTierMonthlyUsd', 0, 100_000, false)
   if (body.alertWebhookUrl !== undefined) {

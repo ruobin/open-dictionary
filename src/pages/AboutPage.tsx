@@ -1,9 +1,12 @@
 import { Link } from 'react-router-dom'
+import BuyMeCoffeeButton from '../components/BuyMeCoffeeButton'
 import { useDocumentMeta } from '../hooks/useDocumentMeta'
+import { usePaymentsConfig } from '../hooks/usePaymentsConfig'
 import { useI18n } from '../i18n/I18nContext'
 
 export default function AboutPage() {
   const { t } = useI18n()
+  const { config: paymentsConfig } = usePaymentsConfig()
   useDocumentMeta({
     title: t('about.docTitle'),
     description: t('about.docDescription'),
@@ -24,6 +27,16 @@ export default function AboutPage() {
         <h2>{t('about.adsTitle')}</h2>
         <p>{t('about.adsP1')}</p>
       </section>
+
+      {paymentsConfig?.enabled && (
+        <section className="about-section">
+          <h2>{t('about.supportTitle')}</h2>
+          <p>{t('about.supportP1', { limit: paymentsConfig.memberDailyLimit })}</p>
+          <p>
+            <BuyMeCoffeeButton variant="inline" />
+          </p>
+        </section>
+      )}
 
       <section className="about-section">
         <h2>{t('about.wrongTitle')}</h2>

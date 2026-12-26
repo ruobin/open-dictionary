@@ -11,6 +11,7 @@ export type QuotaReason =
   | 'unverified_daily'
   | 'anon_share'
   | 'user_daily'
+  | 'member_daily'
   | 'free_tier_budget'
   | 'free_tier_paused'
 
@@ -34,7 +35,7 @@ export interface AllowanceView {
 
 /** `GET /api/usage/me`. */
 export interface UsageView {
-  tier: 'owner' | 'exempt' | 'user' | 'anon'
+  tier: 'owner' | 'exempt' | 'member' | 'user' | 'anon'
   authState: 'valid' | 'anonymous' | 'invalid'
   enforcement: 'off' | 'shadow' | 'on'
   emailVerified: boolean | null
@@ -43,6 +44,9 @@ export interface UsageView {
   freeTier: 'open' | 'budget_reached' | 'paused'
   /** What a verified account gets per day (anonymous and unverified callers only). */
   verifiedLimit?: number
+  /** Paying member metadata (present when member or account has paid). */
+  memberSince?: string
+  totalPaidCents?: number
   /** Owner only: the models of the full setup. */
   fullModels?: string[]
 }
@@ -50,7 +54,7 @@ export interface UsageView {
 /** Returns an access token when signed in, or null. Never throws. */
 export type TokenGetter = () => Promise<string | null>
 
-const REASONS = new Set<string>(['anon_daily', 'unverified_daily', 'anon_share', 'user_daily', 'free_tier_budget', 'free_tier_paused'])
+const REASONS = new Set<string>(['anon_daily', 'unverified_daily', 'anon_share', 'user_daily', 'member_daily', 'free_tier_budget', 'free_tier_paused'])
 
 export function parseQuota(body: unknown): QuotaInfo | null {
   if (!body || typeof body !== 'object') return null

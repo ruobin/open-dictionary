@@ -36,14 +36,17 @@ export default function UsageChip() {
 
   const { used, limit, pool } = usage.today
   const left = Math.max(0, limit - used)
-  const paused = usage.freeTier !== 'open'
+  const isMember = usage.tier === 'member'
+  const paused = !isMember && usage.freeTier !== 'open'
   if (!paused && used === 0 && left > Math.floor(limit * 0.3)) return null
 
   const main = paused
     ? t('usage.chipPaused')
-    : pool === 'account'
-      ? t('usage.chipUsed', { used, limit })
-      : t('usage.chipLeft', { left, limit })
+    : isMember
+      ? t('usage.chipMemberUsed', { used, limit })
+      : pool === 'account'
+        ? t('usage.chipUsed', { used, limit })
+        : t('usage.chipLeft', { left, limit })
   const unverified = usage.tier === 'user' && pool === 'ip'
   const hint =
     pool === 'ip' && usage.verifiedLimit

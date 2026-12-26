@@ -20,6 +20,8 @@ import { getMongoDb } from './db'
 import { createUsageService, type UsageService } from './usage'
 import { createUsageRouter } from './usage/router'
 import { createAuth0Directory } from './usage/verification'
+import { createPaymentService, type PaymentService } from './payments/service'
+import { createPaymentsRouter, createPayPalWebhookRouter } from './payments/router'
 import { createSuggestRouter } from './suggest'
 import { createReportRouter } from './report'
 import { createActivityPingRouter } from './activityPing'
@@ -40,6 +42,8 @@ export interface AppDeps {
   translationCache: TranslationCache | null
   /** Usage metering; built from Mongo and the Auth0 Management API when omitted. */
   usage?: UsageService
+  /** PayPal Buy Me a Coffee payments; built from Mongo + env when omitted. */
+  payments?: PaymentService
 }
 
 /** Model names of the owner's full setup, e.g. ["deepseek-v4-flash", "glm-5.2"]. */
@@ -87,7 +91,7 @@ interface HandledError {
   message?: string
 }
 
-export function createApp({ llmService, dictionaryProvider, translationCache, usage: usageDep }: AppDeps) {
+export function createApp({ llmService, dictionaryProvider, translationCache, usage: usageDep, payments: paymentsDep }: AppDeps) {
   const app = express()
 
   if (TRUST_PROXY !== '0') {
@@ -109,6 +113,31 @@ export function createApp({ llmService, dictionaryProvider, translationCache, us
     maxAge: 86400,
   }
   app.use(cors(corsOptions))
+
+  const mgmt = new ManagementClient({
+    domain: AUTH0_DOMAIN,
+    clientId: AUTH0_MGMT_CLIENT_ID,
+    clientSecret: AUTH0_MGMT_CLIENT_SECRET,
+  })
+
+  const usage =
+    usageDep ??
+    createUsageService({
+      db: getMongoDb(),
+      directory: createAuth0Directory(mgmt),
+      meteredProviderId: () => llmService.currentMetered()?.id,
+    })
+
+  const payments =
+    paymentsDep ??
+    createPaymentService({
+      db: getMongoDb(),
+      usage,
+    })
+
+  // PayPal webhook needs the raw body for signature verification, so mount it
+  // before `express.json()`.
+  app.use('/api', createPayPalWebhookRouter(payments))
 
   app.use(express.json({ limit: '64kb' }))
 
@@ -136,22 +165,9 @@ export function createApp({ llmService, dictionaryProvider, translationCache, us
     authRequired: false,
   })
 
-  const mgmt = new ManagementClient({
-    domain: AUTH0_DOMAIN,
-    clientId: AUTH0_MGMT_CLIENT_ID,
-    clientSecret: AUTH0_MGMT_CLIENT_SECRET,
-  })
-
-  const usage =
-    usageDep ??
-    createUsageService({
-      db: getMongoDb(),
-      directory: createAuth0Directory(mgmt),
-      meteredProviderId: () => llmService.currentMetered()?.id,
-    })
-
   app.locals.llmService = llmService
   app.locals.usage = usage
+  app.locals.payments = payments
 
   app.get('/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok' })
@@ -172,6 +188,7 @@ export function createApp({ llmService, dictionaryProvider, translationCache, us
   app.use('/api', createWordOfDayRouter())
   app.use('/api', createMoreExamplesRouter({ usage, optionalJwt, cache: translationCache }))
   app.use('/api', createUsageRouter({ usage, optionalJwt, fullModels: () => fullModelsOf(llmService) }))
+  app.use('/api', createPaymentsRouter({ payments, optionalJwt }))
   app.use('/api', createBrowseRouter())
   app.use('/api', createFavoritesRouter(checkJwt))
 
@@ -181,7 +198,7 @@ export function createApp({ llmService, dictionaryProvider, translationCache, us
   app.use(
     '/api/admin',
     ...createRequireAdmin(checkJwt),
-    createAdminRouter(llmService, { usage, dictionary: dictionaryProvider, cache: translationCache })
+    createAdminRouter(llmService, { usage, payments, dictionary: dictionaryProvider, cache: translationCache })
   )
 
   app.get(

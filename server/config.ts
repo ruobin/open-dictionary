@@ -92,12 +92,26 @@ export const USAGE_ANON_DAILY_PER_IP = envNumber('USAGE_ANON_DAILY_PER_IP', 5, {
 export const USAGE_ANON_SHARE = envNumber('USAGE_ANON_SHARE', 0.5, { max: 1 })
 /** Free new words per UTC day for an account with a verified email. */
 export const USAGE_USER_DAILY_FREE = envNumber('USAGE_USER_DAILY_FREE', 20, { max: 100_000, integer: true })
+/** Daily new words for a paying member (strictly > $1 total paid). Bypasses the $5/mo free budget. */
+export const USAGE_MEMBER_DAILY = envNumber('USAGE_MEMBER_DAILY', 100, { max: 100_000, integer: true })
 /** Price (USD per million tokens) for models with no price set in the admin portal. Deliberately
  *  on the high side for budget models, so a forgotten price makes the budget stricter, not looser. */
 export const LLM_DEFAULT_PRICE_IN_PER_MTOK = envNumber('LLM_DEFAULT_PRICE_IN_PER_MTOK', 1, { max: 10_000 })
 export const LLM_DEFAULT_PRICE_OUT_PER_MTOK = envNumber('LLM_DEFAULT_PRICE_OUT_PER_MTOK', 4, { max: 10_000 })
 /** Optional URL that budget alerts are POSTed to as JSON. */
 export const USAGE_ALERT_WEBHOOK_URL = process.env.USAGE_ALERT_WEBHOOK_URL?.trim() || undefined
+
+// --- Buy Me a Coffee / PayPal membership ---
+// Optional: when PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET are unset, PayPal
+// checkout is disabled and the Buy Me a Coffee button stays hidden.
+export const PAYPAL_ENV = envEnum('PAYPAL_ENV', ['sandbox', 'live'] as const, 'sandbox')
+export const PAYPAL_CLIENT_ID = process.env.PAYPAL_CLIENT_ID?.trim() || undefined
+export const PAYPAL_CLIENT_SECRET = process.env.PAYPAL_CLIENT_SECRET?.trim() || undefined
+export const PAYPAL_WEBHOOK_ID = process.env.PAYPAL_WEBHOOK_ID?.trim() || undefined
+/** Dev-only mock PayPal checkout (never active in production). */
+export const PAYPAL_DEV_MOCK = !IS_PROD && /^(1|true|yes|on)$/i.test(process.env.PAYPAL_DEV_MOCK ?? '')
+/** Cumulative USD cents threshold: totalPaidCents must be strictly greater than this (> $1.00). */
+export const MEMBER_THRESHOLD_CENTS = 100
 
 // --- Admin portal (docs/design-admin-portal.md) ---
 // AES-256-GCM master key (base64, 32 bytes) for encrypting LLM provider API

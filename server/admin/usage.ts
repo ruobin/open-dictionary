@@ -26,6 +26,7 @@ const QUOTA_REASONS: QuotaReason[] = [
   'unverified_daily',
   'anon_share',
   'user_daily',
+  'member_daily',
   'free_tier_budget',
   'free_tier_paused',
 ]
@@ -265,11 +266,13 @@ export interface AccountView {
   plan: AccountDoc['plan']
   status: AccountDoc['status']
   dailyAllowance: number | null
+  totalPaidCents: number
+  memberSince: string | null
   emailVerified: boolean | null
   note: string | null
   createdAt: string
   lastSeenAt: string | null
-  /** Free new words used today from the account's own allowance (verified accounts). */
+  /** New words used today from the account's own allowance. */
   usedToday: number
   /** Generations over the last 7 days. */
   generations7d: number
@@ -294,8 +297,8 @@ export function validateAccountPatch(input: unknown): { ok: true; value: Account
     if (!['plan', 'status', 'dailyAllowance', 'note'].includes(key)) errors.push(`unknown field: ${key}`)
   }
   if (b.plan !== undefined) {
-    if (b.plan === 'free' || b.plan === 'unlimited') value.plan = b.plan
-    else errors.push('plan must be "free" or "unlimited"')
+    if (b.plan === 'free' || b.plan === 'member' || b.plan === 'unlimited') value.plan = b.plan
+    else errors.push('plan must be "free", "member", or "unlimited"')
   }
   if (b.status !== undefined) {
     if (b.status === 'active' || b.status === 'blocked') value.status = b.status
@@ -337,6 +340,8 @@ async function withStats(db: Db | null, usage: UsageService, docs: AccountDoc[],
     plan: d.plan,
     status: d.status,
     dailyAllowance: d.dailyAllowance ?? null,
+    totalPaidCents: d.totalPaidCents ?? 0,
+    memberSince: d.memberSince ? d.memberSince.toISOString() : null,
     emailVerified: d.emailVerified ?? null,
     note: d.note ?? null,
     createdAt: d.createdAt.toISOString(),

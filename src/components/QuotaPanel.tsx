@@ -1,6 +1,7 @@
 import { useAuth0 } from '@auth0/auth0-react'
 import { Link, useLocation } from 'react-router-dom'
 import type { QuotaInfo } from '../api/usage'
+import { openSupportModal, usePaymentsConfig } from '../hooks/usePaymentsConfig'
 import { useUsage } from '../hooks/useUsage'
 import { useI18n } from '../i18n/I18nContext'
 import VerifyEmailCard from './VerifyEmailCard'
@@ -33,6 +34,7 @@ export default function QuotaPanel({ quota, compact = false }: { quota: QuotaInf
   const { t, locale } = useI18n()
   const { loginWithRedirect } = useAuth0()
   const { usage } = useUsage()
+  const { config: paymentsConfig } = usePaymentsConfig()
   const location = useLocation()
   const verifiedLimit = usage?.verifiedLimit ?? 20
   const time = formatWait(quota.resetAt, t)
@@ -57,6 +59,10 @@ export default function QuotaPanel({ quota, compact = false }: { quota: QuotaInf
       title = t('quota.userDailyTitle', { limit: quota.limit })
       body = t('quota.userDailyBody', { time })
       break
+    case 'member_daily':
+      title = t('quota.memberDailyTitle', { limit: quota.limit })
+      body = t('quota.memberDailyBody', { time })
+      break
     case 'free_tier_budget':
       title = t('quota.budgetTitle')
       body = isMonthReset(quota.resetAt) ? t('quota.budgetMonthBody', { date }) : t('quota.budgetDayBody', { time })
@@ -68,13 +74,19 @@ export default function QuotaPanel({ quota, compact = false }: { quota: QuotaInf
 
   const canSignIn = quota.actions.includes('sign_in')
   const canVerify = quota.actions.includes('verify_email')
+  const canSupport =
+    Boolean(paymentsConfig?.enabled) &&
+    quota.reason !== 'member_daily' &&
+    usage?.tier !== 'member' &&
+    usage?.tier !== 'owner' &&
+    usage?.tier !== 'exempt'
 
   return (
     <div className={`quota-panel ${compact ? 'quota-panel-compact' : 'state-msg'}`} role="alert">
       {compact ? <p className="quota-panel-title">{title}</p> : <h2>{title}</h2>}
       <p>{body}</p>
       {!compact && <p className="quota-panel-free">{t('quota.alwaysFree')}</p>}
-      {(canSignIn || !compact) && (
+      {(canSignIn || canSupport || !compact) && (
         <div className="quota-panel-actions">
           {canSignIn && (
             <button
@@ -83,6 +95,15 @@ export default function QuotaPanel({ quota, compact = false }: { quota: QuotaInf
               onClick={() => void loginWithRedirect({ appState: { returnTo: `${location.pathname}${location.search}` } })}
             >
               {t('quota.signIn')}
+            </button>
+          )}
+          {canSupport && (
+            <button
+              type="button"
+              className={canSignIn ? 'btn btn-ghost' : 'btn btn-primary'}
+              onClick={openSupportModal}
+            >
+              {t('quota.buyCoffee', { limit: paymentsConfig!.memberDailyLimit })}
             </button>
           )}
           {!compact && (

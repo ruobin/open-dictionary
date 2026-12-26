@@ -18,18 +18,21 @@ import { counterKeys, nextUtcDay, utcDay, utcMonth } from './windows'
 export type FreeTierState = 'open' | 'budget_reached' | 'paused'
 
 export interface UsageMeView {
-  tier: 'owner' | 'exempt' | 'user' | 'anon'
+  tier: 'owner' | 'exempt' | 'member' | 'user' | 'anon'
   authState: AuthState
   enforcement: EnforcementMode
   /** Signed-in users only; null otherwise. */
   emailVerified: boolean | null
   /** The admin blocked this account. */
   blocked?: true
-  /** The caller's free allowance today; null when nothing is counted (owner, unlimited, metering off). */
+  /** The caller's allowance today; null when nothing is counted (owner, unlimited, metering off). */
   today: AllowanceView | null
   freeTier: FreeTierState
   /** Anonymous and unverified callers: the daily allowance a verified account gets ("sign in for 20 a day"). */
   verifiedLimit?: number
+  /** Paying member metadata (present when tier === 'member' or account has paid). */
+  memberSince?: string
+  totalPaidCents?: number
   /** Owner only: the models of the full setup (for the Regenerate link). */
   fullModels?: string[]
 }
@@ -90,11 +93,43 @@ export async function describeUsage(
   if (account?.plan === 'unlimited') {
     return { ...base, tier: 'exempt', emailVerified: null, today: null, freeTier: 'open' }
   }
+  const blocked = account?.status === 'blocked' ? ({ blocked: true } as const) : {}
+  const paidMeta = {
+    ...(account?.memberSince ? { memberSince: account.memberSince.toISOString() } : {}),
+    ...(account?.totalPaidCents ? { totalPaidCents: account.totalPaidCents } : {}),
+  }
+
+  if (account?.plan === 'member') {
+    if (!store || settings.enforcement === 'off') {
+      return {
+        ...base,
+        tier: 'member',
+        emailVerified: account.emailVerified ?? null,
+        ...blocked,
+        ...paidMeta,
+        today: null,
+        freeTier: 'open',
+      }
+    }
+    const day = utcDay(now)
+    const key = counterKeys.user(day, account._id)
+    const limit = account.dailyAllowance ?? settings.memberDailyLimit
+    const used = (await store.getCounters([key])).get(key)?.n ?? 0
+    return {
+      ...base,
+      tier: 'member',
+      emailVerified: account.emailVerified ?? null,
+      ...blocked,
+      ...paidMeta,
+      today: { used: Math.min(used, limit), limit, pool: 'account', resetAt: nextUtcDay(now).toISOString() },
+      freeTier: 'open',
+    }
+  }
+
   const verified = account ? await usage.verifier.isVerified(account) : false
   const pool: UsagePool = account && verified ? 'account' : 'ip'
   const tier = p.kind === 'user' ? 'user' : 'anon'
   const emailVerified = p.kind === 'user' ? verified : null
-  const blocked = account?.status === 'blocked' ? ({ blocked: true } as const) : {}
   const upgrade = pool === 'ip' ? { verifiedLimit: settings.userDailyFree } : {}
 
   if (!store || settings.enforcement === 'off') {
@@ -103,6 +138,7 @@ export async function describeUsage(
       tier,
       emailVerified,
       ...blocked,
+      ...paidMeta,
       today: null,
       freeTier: settings.freeTierEnabled ? 'open' : 'paused',
       ...upgrade,
@@ -118,6 +154,7 @@ export async function describeUsage(
     tier,
     emailVerified,
     ...blocked,
+    ...paidMeta,
     today: { used: Math.min(used, limit), limit, pool, resetAt: nextUtcDay(now).toISOString() },
     freeTier: await freeTierState(usage, settings, pool, now),
     ...upgrade,

@@ -58,6 +58,7 @@ import {
 } from '../abuseGuard'
 import type { LlmService } from '../llm/service'
 import type { UsageService } from '../usage'
+import type { PaymentService } from '../payments/service'
 import {
   saveUsageSettings,
   usageSettingsView,
@@ -76,6 +77,8 @@ import { LANGUAGES } from '../../shared/languages'
 export interface AdminRouterOptions {
   /** Usage metering (docs/design-llm-usage-quotas.md); the Usage page and account routes need it. */
   usage?: UsageService
+  /** Buy Me a Coffee / PayPal payments (for Admin -> Usage payment log). */
+  payments?: PaymentService
   /** For owner Regenerate (§5.4). */
   dictionary?: DictionaryProvider
   cache?: TranslationCache | null
@@ -1060,6 +1063,20 @@ export function createAdminRouter(llmService: LlmService, opts: AdminRouterOptio
     }
   })
 
+  router.get('/payments', async (req, res, next) => {
+    try {
+      if (!opts.payments) {
+        res.json({ payments: [] })
+        return
+      }
+      const raw = Number(req.query.limit)
+      const limit = Number.isInteger(raw) && raw >= 1 && raw <= 200 ? raw : 50
+      res.json({ payments: await opts.payments.listRecent(limit) })
+    } catch (err) {
+      next(err)
+    }
+  })
+
   router.patch('/accounts/:sub', async (req, res, next) => {
     try {
       if (!usage?.store) {
@@ -1085,6 +1102,20 @@ export function createAdminRouter(llmService: LlmService, opts: AdminRouterOptio
         diff: { ...patch.value },
       })
       res.json({ account: view })
+    } catch (err) {
+      next(err)
+    }
+  })
+
+  router.get('/payments', async (req, res, next) => {
+    try {
+      if (!opts.payments) {
+        res.json({ payments: [] })
+        return
+      }
+      const raw = Number(req.query.limit)
+      const limit = Number.isInteger(raw) && raw >= 1 && raw <= 200 ? raw : 50
+      res.json({ payments: await opts.payments.listRecent(limit) })
     } catch (err) {
       next(err)
     }

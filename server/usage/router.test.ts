@@ -84,4 +84,18 @@ describe('GET /api/usage/me view', () => {
     const view = await describeUsage(usage, { principal: anon, authState: 'anonymous' }, () => [], NOW)
     expect(view.freeTier).toBe('budget_reached')
   })
+
+  it('shows a paying member their 100/day allowance and open status even when free tier is paused', async () => {
+    const { usage, store } = service({ freeTierEnabled: false, memberDailyLimit: 100 })
+    await store.recordPaymentCredit('google-oauth2|1', 500, 100, NOW)
+    await store.add(counterKeys.user('2026-11-12', 'google-oauth2|1'), { n: 7 }, NOW)
+    const view = await describeUsage(usage, { principal: user, authState: 'valid' }, () => [], NOW)
+    expect(view).toMatchObject({
+      tier: 'member',
+      freeTier: 'open',
+      totalPaidCents: 500,
+      memberSince: NOW.toISOString(),
+      today: { used: 7, limit: 100, pool: 'account', resetAt: '2026-11-13T00:00:00.000Z' },
+    })
+  })
 })

@@ -51,7 +51,7 @@ if (MONGODB_URI) {
   console.log(
     `[usage] enforcement=${s.enforcement} freeTier=${s.freeTierEnabled ? 'on' : 'paused'} ` +
       `budget=$${s.freeTierDailyUsd}/day $${s.freeTierMonthlyUsd}/month pacing=${s.pacing} ` +
-      `anon=${s.anonDailyPerIp}/IP/day (share ${s.anonShare}) verified=${s.userDailyFree}/day`
+      `anon=${s.anonDailyPerIp}/IP/day (share ${s.anonShare}) verified=${s.userDailyFree}/day member=${s.memberDailyLimit}/day`
   )
 }
 

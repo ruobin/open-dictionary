@@ -248,6 +248,38 @@ describe('meter.reserve', () => {
     await expect(none.meter.reserve(input(anon()))).rejects.toBeInstanceOf(GenerationUnavailableError)
     expect((await none.meter.reserve(input(owner))).source).toBe('owner')
   })
+
+  it('gives paying members 100/day, bypasses the free-tier cap and kill switch, and enforces member_daily', async () => {
+    const { meter, store } = setup({ freeTierEnabled: false, freeTierMonthlyUsd: 0.001, memberDailyLimit: 3 }, { verified: false })
+    await store.ensureAccount('google-oauth2|supporter', NOW)
+    await store.recordPaymentCredit('google-oauth2|supporter', 200, 100, NOW)
+
+    // Free users are blocked by the kill switch, while the member gets their allowance.
+    expect((await denial(meter.reserve(input(user('google-oauth2|other'))))).reason).toBe('free_tier_paused')
+
+    for (let i = 1; i <= 3; i += 1) {
+      const t = await meter.reserve(input(user('google-oauth2|supporter')))
+      expect(t).toMatchObject({ source: 'member', route: 'metered', pool: 'account' })
+      expect(t.allowance(true)).toMatchObject({ used: i, limit: 3, pool: 'account' })
+      await t.settle({ charged: true, providerId: MODEL })
+    }
+    // Member spend did not touch the global free counters.
+    expect(store.counters.get(counterKeys.free(DAY))).toBeUndefined()
+    expect(store.counters.get(counterKeys.monthFree(MONTH))).toBeUndefined()
+    expect(store.ledger).toHaveLength(3)
+    expect(store.ledger[0].source).toBe('member')
+
+    const err = await denial(meter.reserve(input(user('google-oauth2|supporter'))))
+    expect(err).toMatchObject({ reason: 'member_daily', limit: 3, used: 3 })
+  })
+
+  it('refunds a member daily unit when the LLM fails without charging', async () => {
+    const { meter, store } = setup({ memberDailyLimit: 2 })
+    await store.recordPaymentCredit('google-oauth2|supporter', 500, 100, NOW)
+    const t = await meter.reserve(input(user('google-oauth2|supporter')))
+    await t.settle({ charged: false })
+    expect(store.counters.get(counterKeys.user(DAY, 'google-oauth2|supporter'))?.n).toBe(0)
+  })
 })
 
 describe('ticket.settle', () => {

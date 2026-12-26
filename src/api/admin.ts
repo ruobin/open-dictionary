@@ -762,12 +762,13 @@ export function unblockClient(auth: AdminAuth, target: string): Promise<void> {
 // --- LLM usage tiers & quotas (docs/design-llm-usage-quotas.md §5.7) ---
 
 export type UsageEnforcement = 'off' | 'shadow' | 'on'
-export type UsageSource = 'owner' | 'exempt' | 'free' | 'unmetered' | 'shadow'
+export type UsageSource = 'owner' | 'exempt' | 'member' | 'free' | 'unmetered' | 'shadow'
 export type QuotaReasonCode =
   | 'anon_daily'
   | 'unverified_daily'
   | 'anon_share'
   | 'user_daily'
+  | 'member_daily'
   | 'free_tier_budget'
   | 'free_tier_paused'
 
@@ -778,6 +779,7 @@ export interface UsageSettings {
   anonDailyPerIp: number
   anonShare: number
   userDailyFree: number
+  memberDailyLimit: number
   freeTierDailyUsd: number
   freeTierMonthlyUsd: number
   alertWebhookUrl: string | null
@@ -842,9 +844,11 @@ export interface UsageSummary {
 
 export interface AccountView {
   sub: string
-  plan: 'free' | 'unlimited'
+  plan: 'free' | 'member' | 'unlimited'
   status: 'active' | 'blocked'
   dailyAllowance: number | null
+  totalPaidCents: number
+  memberSince: string | null
   emailVerified: boolean | null
   note: string | null
   createdAt: string
@@ -856,10 +860,30 @@ export interface AccountView {
 }
 
 export interface AccountPatch {
-  plan?: 'free' | 'unlimited'
+  plan?: 'free' | 'member' | 'unlimited'
   status?: 'active' | 'blocked'
   dailyAllowance?: number | null
   note?: string | null
+}
+
+export interface PaymentAdminView {
+  orderId: string
+  provider: 'paypal' | 'mock'
+  env: 'sandbox' | 'live' | 'mock'
+  captureId: string | null
+  sub: string | null
+  amountCents: number
+  currency: 'USD'
+  status: 'created' | 'captured' | 'refunded' | 'failed'
+  payerEmail: string | null
+  createdAt: string
+  capturedAt: string | null
+  refundedAt: string | null
+}
+
+export async function listPayments(auth: AdminAuth, limit = 50): Promise<PaymentAdminView[]> {
+  const res = await adminFetch<{ payments: PaymentAdminView[] }>(auth, `/payments?limit=${limit}`)
+  return res.payments
 }
 
 export function getUsageSummary(auth: AdminAuth, days = 30): Promise<UsageSummary> {

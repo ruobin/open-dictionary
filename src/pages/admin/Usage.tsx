@@ -5,10 +5,12 @@ import {
   getUsageSettings,
   getUsageSummary,
   listAccounts,
+  listPayments,
   updateAccount,
   updateUsageSettings,
   type AccountView,
   type AdminAuth,
+  type PaymentAdminView,
   type QuotaReasonCode,
   type UsageBudgetView,
   type UsageSettings,
@@ -27,6 +29,7 @@ const pct = (part: number, whole: number): number => (whole > 0 ? Math.min(100, 
 const SOURCE_LABELS: Record<UsageSource, string> = {
   owner: 'You',
   exempt: 'Unlimited accounts',
+  member: 'Members',
   free: 'Free allowance',
   unmetered: 'Unmetered (enforcement off)',
   shadow: 'Shadow (would be refused)',
@@ -37,6 +40,7 @@ const REASON_LABELS: Record<QuotaReasonCode, string> = {
   unverified_daily: 'Unverified account used its IP allowance',
   anon_share: "Visitors' share of today's budget used up",
   user_daily: 'Verified account used its daily allowance',
+  member_daily: 'Member used their daily allowance',
   free_tier_budget: "Today's (or the month's) free budget used up",
   free_tier_paused: 'Kill switch on',
 }
@@ -102,6 +106,7 @@ const FIELDS: FieldSpec[] = [
   { key: 'anonDailyPerIp', label: 'Free new words per IP per day (anonymous and unverified)', kind: 'number', hint: '0 = sign in to generate' },
   { key: 'anonShare', label: "Visitors' share of the daily budget (%)", kind: 'percent' },
   { key: 'userDailyFree', label: 'Free new words per verified account per day', kind: 'number' },
+  { key: 'memberDailyLimit', label: 'Daily new words per member (bypasses free budget)', kind: 'number' },
   { key: 'alertWebhookUrl', label: 'Alert webhook URL (optional)', kind: 'text', hint: 'budget alerts are POSTed here as JSON' },
 ]
 
@@ -262,7 +267,10 @@ function AccountRow({ auth, account, onChanged }: { auth: AdminAuth; account: Ac
           <code>{account.sub}</code>
           {email && <div className="admin-hint">{email}</div>}
         </td>
-        <td>{account.plan === 'unlimited' ? 'Unlimited' : 'Free'}</td>
+        <td>
+          {account.plan === 'unlimited' ? 'Unlimited' : account.plan === 'member' ? 'Member' : 'Free'}
+          {account.totalPaidCents > 0 && <div className="admin-hint">{usd(account.totalPaidCents / 100)} paid</div>}
+        </td>
         <td>{account.status === 'blocked' ? 'Blocked' : 'Active'}</td>
         <td>{account.emailVerified === null ? '?' : account.emailVerified ? 'Yes' : 'No'}</td>
         <td>
@@ -287,6 +295,7 @@ function AccountRow({ auth, account, onChanged }: { auth: AdminAuth; account: Ac
                 <span>Plan</span>
                 <select className="admin-input" value={plan} onChange={(e) => setPlan(e.target.value as AccountView['plan'])}>
                   <option value="free">Free (daily allowance)</option>
+                  <option value="member">Member (increased daily quota, bypasses free cap)</option>
                   <option value="unlimited">Unlimited (like you, full setup)</option>
                 </select>
               </label>
@@ -394,6 +403,61 @@ function AccountsSection({ auth }: { auth: AdminAuth }) {
   )
 }
 
+function PaymentsSection({ auth }: { auth: AdminAuth }) {
+  const [payments, setPayments] = useState<PaymentAdminView[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    listPayments(auth, 30)
+      .then(setPayments)
+      .catch((err) => setError(describeApiError(err)))
+  }, [auth])
+
+  return (
+    <section className="admin-card">
+      <h2>Recent payments (Buy Me a Coffee)</h2>
+      <p className="admin-hint">
+        PayPal orders. Signed-in accounts whose cumulative captured total exceeds $1.00 are automatically promoted to Member.
+      </p>
+      {error && <p className="admin-test-fail">{error}</p>}
+      <table className="admin-table">
+        <thead>
+          <tr>
+            <th>Order</th>
+            <th>Account</th>
+            <th>Amount</th>
+            <th>Status</th>
+            <th>Env</th>
+            <th>Created</th>
+          </tr>
+        </thead>
+        <tbody>
+          {payments && payments.length === 0 && (
+            <tr>
+              <td colSpan={6} className="admin-table-empty">
+                No payments recorded yet.
+              </td>
+            </tr>
+          )}
+          {payments?.map((p) => (
+            <tr key={p.orderId}>
+              <td>
+                <code>{p.orderId}</code>
+                {p.payerEmail && <div className="admin-hint">{p.payerEmail}</div>}
+              </td>
+              <td>{p.sub ? <code>{p.sub}</code> : <span className="admin-hint">Anonymous</span>}</td>
+              <td>{usd(p.amountCents / 100)}</td>
+              <td>{p.status}</td>
+              <td>{p.env}</td>
+              <td>{new Date(p.createdAt).toLocaleString()}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  )
+}
+
 export default function Usage() {
   const { auth } = useAdminOutletContext()
   const [days, setDays] = useState(30)
@@ -416,7 +480,7 @@ export default function Usage() {
 
   useEffect(() => load(), [load])
 
-  const sources: UsageSource[] = ['owner', 'exempt', 'free', 'shadow', 'unmetered']
+  const sources: UsageSource[] = ['owner', 'exempt', 'member', 'free', 'shadow', 'unmetered']
 
   return (
     <div className="admin-page">
@@ -639,6 +703,7 @@ export default function Usage() {
       )}
 
       <AccountsSection auth={auth} />
+      <PaymentsSection auth={auth} />
     </div>
   )
 }

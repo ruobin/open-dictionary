@@ -9,6 +9,7 @@ const USAGE_ENV = [
   'USAGE_ANON_DAILY_PER_IP',
   'USAGE_ANON_SHARE',
   'USAGE_USER_DAILY_FREE',
+  'USAGE_MEMBER_DAILY',
   'USAGE_ALERT_WEBHOOK_URL',
 ]
 
@@ -29,6 +30,7 @@ describe('usage settings', () => {
       anonDailyPerIp: 5,
       anonShare: 0.5,
       userDailyFree: 20,
+      memberDailyLimit: 100,
       freeTierDailyUsd: 1,
       freeTierMonthlyUsd: 5,
       alertWebhookUrl: null,

@@ -1155,3 +1155,181 @@ button.usage-chip:hover { border-color: var(--ink-soft); }
 .word-regenerate:hover { text-decoration: underline; }
 .word-regenerate:disabled { color: var(--muted); cursor: default; text-decoration: none; }
 .word-regenerate-failed { color: var(--muted); }
+
+/* Buy Me a Coffee button & PayPal support modal */
+.coffee-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, var(--line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--red) 8%, var(--bg-soft));
+  color: var(--red);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition: background .15s ease, border-color .15s ease, transform .12s ease;
+}
+.coffee-btn:hover {
+  background: color-mix(in srgb, var(--red) 15%, var(--bg-soft));
+  border-color: var(--red);
+  transform: translateY(-1px);
+}
+.coffee-btn-member {
+  border-color: color-mix(in srgb, #b7791f 55%, var(--line));
+  background: color-mix(in srgb, #d69e2e 16%, var(--bg-soft));
+  color: var(--ink);
+}
+.coffee-btn-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.support-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(20, 18, 15, 0.55);
+  backdrop-filter: blur(2px);
+}
+.support-modal {
+  width: min(440px, 100%);
+  padding: 22px 24px 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+}
+.support-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.support-modal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 21px;
+  color: var(--ink);
+}
+.support-modal-body {
+  margin: 0 0 16px;
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.support-presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr) minmax(90px, 1.2fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.support-preset,
+.support-custom {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-soft);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  transition: border-color .15s ease, background .15s ease, color .15s ease;
+}
+.support-preset:hover,
+.support-custom:hover { border-color: var(--ink-soft); }
+.support-preset.is-active,
+.support-custom.is-active {
+  border-color: var(--red);
+  background: color-mix(in srgb, var(--red) 12%, var(--bg-soft));
+  color: var(--red);
+}
+.support-custom {
+  padding: 0 8px;
+  gap: 2px;
+  cursor: text;
+}
+.support-custom-prefix {
+  color: var(--muted);
+  font-weight: 600;
+}
+.support-custom input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  outline: none;
+}
+
+.support-perk {
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-soft);
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.support-perk.is-highlight {
+  border-color: color-mix(in srgb, var(--red) 40%, var(--line));
+  color: var(--ink);
+}
+.support-perk p { margin: 0; }
+.support-signin-btn { margin-top: 10px; font-size: 13px; padding: 5px 12px; }
+
+.support-error {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--red);
+}
+.support-modal-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.support-pay-btn {
+  width: 100%;
+  padding: 10px 16px;
+  font-size: 15px;
+}
+.support-env-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.support-return h1 {
+  font-family: var(--serif);
+  margin: 0 0 10px;
+  font-size: 26px;
+  color: var(--ink);
+}
+.support-return-member {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+@media (max-width: 480px) {
+  .support-presets { grid-template-columns: repeat(2, 1fr); }
+}

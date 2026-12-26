@@ -274,6 +274,12 @@ export function createMeter(deps: MeterDeps): Meter {
           } catch (err) {
             console.warn('[usage] failed to settle usage counters (non-fatal):', err)
           }
+        } else if (store && fields.source === 'member' && r && !outcome.charged) {
+          try {
+            await store.add(r.allowanceKey, { n: -1 }, r.dayExpiresAt)
+          } catch (err) {
+            console.warn('[usage] failed to refund member allowance counter (non-fatal):', err)
+          }
         }
         if (!store) return
         const p = input.principal
@@ -395,6 +401,41 @@ export function createMeter(deps: MeterDeps): Meter {
     }
   }
 
+  /** Member daily allowance: bypasses the global free-tier budget and kill switch. */
+  async function decideMember(
+    settings: UsageSettings,
+    account: AccountDoc
+  ): Promise<{ ok: true; reservation: Reservation } | { ok: false; error: QuotaDeniedError }> {
+    const store = deps.store as UsageStore
+    const t = now()
+    const day = utcDay(t)
+    const dayExpiresAt = dayKeyExpiry(t)
+    const monthExpiresAt = monthKeyExpiry(t)
+    const resetAt = nextUtcDay(t)
+    const allowanceLimit = account.dailyAllowance ?? settings.memberDailyLimit
+    const allowanceKey = counterKeys.user(day, account._id)
+    const used = await store.tryIncrement(allowanceKey, 1, allowanceLimit, dayExpiresAt)
+    if (used === null) {
+      return {
+        ok: false,
+        error: new QuotaDeniedError('member_daily', allowanceLimit, allowanceLimit, resetAt, ['wait']),
+      }
+    }
+    return {
+      ok: true,
+      reservation: {
+        allowanceKey,
+        allowanceUsed: used,
+        allowanceLimit,
+        dayCostKeys: [],
+        monthKey: '',
+        dayExpiresAt,
+        monthExpiresAt,
+        resetAt,
+      },
+    }
+  }
+
   return {
     async reserve(input) {
       const settings = deps.settings()
@@ -421,6 +462,30 @@ export function createMeter(deps: MeterDeps): Meter {
 
       const shadow = settings.enforcement === 'shadow'
       try {
+        if (account?.plan === 'member') {
+          const decision = await decideMember(settings, account)
+          if (!decision.ok) {
+            const t = now()
+            void deps.store
+              .add(counterKeys.denied(utcDay(t), decision.error.reason), { n: 1 }, denialKeyExpiry(t))
+              .catch(() => undefined)
+            if (shadow) {
+              return makeTicket(input, {
+                source: 'shadow',
+                route: 'metered',
+                wouldDeny: decision.error.reason,
+              })
+            }
+            throw decision.error
+          }
+          return makeTicket(input, {
+            source: 'member',
+            route: 'metered',
+            pool: 'account',
+            reservation: decision.reservation,
+          })
+        }
+
         const verified = account ? await deps.verifier.isVerified(account) : false
         const estMicros = Math.max(1, estimate(deps.meteredProviderId(), input.action))
         const decision = await decide(input, settings, account, verified, estMicros)

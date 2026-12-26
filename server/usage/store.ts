@@ -19,6 +19,12 @@ export interface UsageStore {
   /** Returns the account, creating a default one on first sight, and bumps `lastSeenAt`. */
   ensureAccount(sub: string, now: Date): Promise<AccountDoc>
   updateAccount(sub: string, set: Partial<Omit<AccountDoc, '_id'>>, unset?: Array<keyof AccountDoc>): Promise<AccountDoc | null>
+  /**
+   * Atomically adjusts an account's `totalPaidCents` by `deltaCents` (positive
+   * for captures, negative for refunds) and updates `plan` ('member' once
+   * strictly greater than `thresholdCents`, leaving 'unlimited' untouched).
+   */
+  recordPaymentCredit(sub: string, deltaCents: number, thresholdCents: number, now: Date): Promise<AccountDoc>
   insertLedger(doc: LedgerDoc): Promise<void>
   /** Cost of the newest charged generations on one provider, for the reservation estimate. */
   recentCosts(routeProviderId: string, action: UsageAction, since: Date, limit: number): Promise<number[]>
@@ -126,6 +132,62 @@ export function createMongoUsageStore(db: Db): UsageStore {
       return accounts.findOneAndUpdate({ _id: sub }, update, { returnDocument: 'after' })
     },
 
+    async recordPaymentCredit(sub, deltaCents, thresholdCents, now) {
+      await this.ensureAccount(sub, now)
+      const isCredit = deltaCents > 0
+      const planExpr = isCredit
+        ? {
+            $cond: [
+              { $in: ['$plan', ['unlimited', 'member']] },
+              '$plan',
+              { $cond: [{ $gt: ['$totalPaidCents', thresholdCents] }, 'member', 'free'] },
+            ],
+          }
+        : {
+            $cond: [
+              { $eq: ['$plan', 'unlimited'] },
+              'unlimited',
+              { $cond: [{ $gt: ['$totalPaidCents', thresholdCents] }, 'member', 'free'] },
+            ],
+          }
+      const memberSinceExpr = isCredit
+        ? {
+            $cond: [
+              { $gt: ['$totalPaidCents', thresholdCents] },
+              { $ifNull: ['$memberSince', now] },
+              { $ifNull: ['$memberSince', '$$REMOVE'] },
+            ],
+          }
+        : {
+            $cond: [
+              { $gt: ['$totalPaidCents', thresholdCents] },
+              { $ifNull: ['$memberSince', now] },
+              '$$REMOVE',
+            ],
+          }
+      const doc = await accounts.findOneAndUpdate(
+        { _id: sub },
+        [
+          {
+            $set: {
+              totalPaidCents: { $max: [0, { $add: [{ $ifNull: ['$totalPaidCents', 0] }, deltaCents] }] },
+              updatedAt: now,
+              ...(isCredit ? { lastPaymentAt: now } : {}),
+            },
+          },
+          {
+            $set: {
+              plan: planExpr,
+              memberSince: memberSinceExpr,
+            },
+          },
+        ],
+        { returnDocument: 'after' }
+      )
+      if (!doc) throw new Error(`account ${sub} missing after ensureAccount`)
+      return doc
+    },
+
     async insertLedger(doc) {
       await ledger.insertOne(doc)
     },
@@ -211,6 +273,31 @@ export function createMemoryUsageStore(): UsageStore & {
       if (!doc) return null
       Object.assign(doc, set)
       for (const k of unset) delete (doc as unknown as Record<string, unknown>)[k]
+      return { ...doc }
+    },
+    async recordPaymentCredit(sub, deltaCents, thresholdCents, now) {
+      await this.ensureAccount(sub, now)
+      const doc = accounts.get(sub)!
+      const nextTotal = Math.max(0, (doc.totalPaidCents ?? 0) + deltaCents)
+      doc.totalPaidCents = nextTotal
+      doc.updatedAt = now
+      if (deltaCents > 0) doc.lastPaymentAt = now
+      if (doc.plan !== 'unlimited') {
+        if (deltaCents > 0) {
+          if (doc.plan !== 'member' && nextTotal > thresholdCents) {
+            doc.plan = 'member'
+            doc.memberSince = doc.memberSince ?? now
+          }
+        } else {
+          if (nextTotal > thresholdCents) {
+            doc.plan = 'member'
+            doc.memberSince = doc.memberSince ?? now
+          } else {
+            doc.plan = 'free'
+            delete doc.memberSince
+          }
+        }
+      }
       return { ...doc }
     },
     async insertLedger(doc) {

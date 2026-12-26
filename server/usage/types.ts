@@ -16,18 +16,19 @@ export type UsageAction = 'lookup' | 'examples'
 export type UsageRoute = 'full' | 'metered'
 /**
  * Who a generation is attributed to: the owner, an unlimited account
- * (`exempt`), the free budget (`free`), nobody because enforcement is off
- * (`unmetered`), or a shadow-mode generation that enforcement would have
- * refused (`shadow`).
+ * (`exempt`), a paying member (`member`), the free budget (`free`), nobody
+ * because enforcement is off (`unmetered`), or a shadow-mode generation that
+ * enforcement would have refused (`shadow`).
  */
-export type UsageSource = 'owner' | 'exempt' | 'free' | 'unmetered' | 'shadow'
-/** Which allowance a free generation came from: a verified account's, or an IP's. */
+export type UsageSource = 'owner' | 'exempt' | 'member' | 'free' | 'unmetered' | 'shadow'
+/** Which allowance a generation came from: an account's, or an IP's. */
 export type UsagePool = 'account' | 'ip'
 export type QuotaReason =
   | 'anon_daily'
   | 'unverified_daily'
   | 'anon_share'
   | 'user_daily'
+  | 'member_daily'
   | 'free_tier_budget'
   | 'free_tier_paused'
 export type QuotaNextStep = 'sign_in' | 'verify_email' | 'wait'
@@ -37,14 +38,20 @@ export type Principal =
   | { kind: 'user'; sub: string; ip: string; ipKey: string }
   | { kind: 'anon'; ip: string; ipKey: string }
 
-/** `accounts` collection: one doc per signed-in user who has generated or checked usage. */
+/** `accounts` collection: one doc per signed-in user who has generated, checked usage, or donated. */
 export interface AccountDoc {
   /** Auth0 `sub`. */
   _id: string
-  plan: 'free' | 'unlimited'
+  plan: 'free' | 'member' | 'unlimited'
   status: 'active' | 'blocked'
-  /** Overrides `userDailyFree` for this account (verified accounts only). */
+  /** Overrides `userDailyFree` / `memberDailyLimit` for this account. */
   dailyAllowance?: number
+  /** Cumulative verified USD cents paid via Buy Me a Coffee (PayPal). */
+  totalPaidCents?: number
+  /** When the account first crossed the member threshold (> $1.00). */
+  memberSince?: Date
+  /** Most recent captured payment timestamp. */
+  lastPaymentAt?: Date
   /** Cached Auth0 `email_verified` (server/usage/verification.ts). */
   emailVerified?: boolean
   emailVerifiedCheckedAt?: Date

@@ -182,4 +182,11 @@ async function ensureIndexes(db: Db): Promise<void> {
   await db
     .collection('usage_alerts')
     .createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'usage_alerts_expiry' })
+
+  // --- Buy Me a Coffee / PayPal payments ---
+  // Permanent audit trail (no TTL). _id is the PayPal order ID.
+  const payments = db.collection('payments')
+  await payments.createIndex({ captureId: 1 }, { unique: true, sparse: true, name: 'payments_capture_id' })
+  await payments.createIndex({ sub: 1, createdAt: -1 }, { sparse: true, name: 'payments_sub_created' })
+  await payments.createIndex({ createdAt: -1 }, { name: 'payments_recent' })
 }
