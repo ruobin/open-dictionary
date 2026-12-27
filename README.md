@@ -438,7 +438,7 @@ Non-npm operational scripts (not run via npm):
 | File | What it does |
 |---|---|
 | `scripts/mongodb-backup.sh` | Dump the DB to a gzip archive; keep only the latest backup |
-| `scripts/warm-cache.ts` | `npm run warm:prod` on the host: pre-generates common words (en→en, en→zh) and repairs bad cache entries. Dry run by default, `-- --apply` to write; `-- --audio --apply` adds missing pronunciation audio within Merriam-Webster's daily limit |
+| `scripts/warm-cache.ts` | `npm run warm:prod` on the host: pre-generates common words (en→en, en→zh) and repairs bad cache entries. Dry run by default, `-- --apply` to write; `-- --audio --apply` adds missing pronunciation audio within Merriam-Webster's daily limit. See [Pre-generating common words](#pre-generating-common-words) |
 | `scripts/backfill-entry-creators.ts` | One-time, idempotent: fill `translations.createdBy` ("Added by") from `activity_log`. Dry run by default, `--apply` to write; run in the API container (see [docs/design-llm-abuse-guard.md](docs/design-llm-abuse-guard.md) §4) |
 | `scripts/open-dictionary-backup.cron` | Cron schedule — Monday 02:00 UTC (APAC Monday morning) |
 
@@ -527,6 +527,40 @@ never trigger a new LLM call. Re-run `npm run deploy:web` (or just
 indexed. The host nginx has `absolute_redirect off; port_in_redirect off;`
 so the directory-style word pages redirect cleanly (no internal `:8443` port
 leaking into the `Location`).
+
+### Pre-generating common words
+
+A cached lookup answers in under 0.1 s; a generated one takes 4–6 s.
+`scripts/warm-cache.ts` fills the cache ahead of demand (en→en and en→zh) from
+the 3,766 headwords in `scripts/data/common-words.txt`, most frequent first, and
+regenerates entries that `scripts/entryQuality.ts` flags as thin or broken.
+Cached entries never expire, so each word is paid for once.
+
+Run it on the prod host, from the repo:
+
+```bash
+npm run warm:prod                                    # dry run: what is left
+npm run warm:prod -- --apply --only missing \
+  --route primary --concurrency 1 --batches 5        # 5 batches of 100 words
+npm run warm:prod -- --apply --only repair           # only fix bad entries
+npm run warm:prod -- --apply --audio                 # only add missing audio
+```
+
+- **Long runs:** five batches took 77 minutes (930 of 937 entries stored) with
+  one model at concurrency 1. Use `tmux`, or `docker compose run -d` with a
+  `--name`, so a dropped SSH session doesn't matter.
+- **Safe to stop and rerun:** finished words are skipped and failed ones are
+  tried again. An existing entry is replaced only by a good answer.
+- **Provider limits:** the default `--route full` with fusion makes at least
+  four model calls per entry, and `--concurrency` defaults to 6. If the
+  provider answers 429, use `--route primary --concurrency 1`. The run stops
+  itself after 15 failures in a row or when over 20% of a batch fails. It does
+  not stop at a single 403, so check the log for `API error: 403`.
+- **Audio limit:** Merriam-Webster's request limit is shared with the live
+  site. `--audio-budget` (default 500) caps new requests per run, not per day;
+  `--audio-budget 0` generates text only, and `--audio` can fill in audio later.
+- **SEO pages:** new words work on the site at once, but get a static page only
+  at the next `npm run deploy:web`.
 
 ### API server
 

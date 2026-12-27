@@ -130,6 +130,8 @@ but not raised.
 2. `server/db.ts` — skim `ensureIndexes`; read the `translations` part closely.
 3. `server/translate.ts` — the `DictionaryEntry` interface near the top, and
    the comment on `CACHE_VERSION`.
+4. `scripts/warm-cache.ts` — the header comment, then `runJob`. Come back to
+   `runJob` after Stage 3 if `translate()` is still unfamiliar.
 
 **Ideas you need**
 
@@ -148,6 +150,11 @@ but not raised.
   has no TTL, because each entry was paid for once and stays useful.
 - *Versioned cache key.* `CACHE_VERSION` is part of the hash. Changing it
   orphans every existing entry at once.
+- *Cache warming.* Filling the cache before anyone asks, so the first visitor
+  doesn't wait for the model. `warm-cache.ts` does this for common words by
+  calling the real `translate()` with a wrapped cache whose `set` rejects weak
+  answers. The wrapper works because `translate()` receives its cache as an
+  argument instead of importing one.
 
 **Try it**
 
@@ -160,9 +167,18 @@ indexes have `expireAfterSeconds`, and check that `translations` has none.
 <details><summary>You changed the prompt so entries include etymology. What else must you do, and why?</summary>
 
 Bump `CACHE_VERSION`. Otherwise every word already cached keeps its old entry
-for up to a year, and the change is visible only on words nobody has looked up
-yet. Run `npm run eval` first: it checks live model output against structural
+forever, and the change is visible only on words nobody has looked up yet. The
+bump also orphans the pre-generated common words, so plan to run
+`npm run warm:prod` again. Run `npm run eval` first: it checks live model output against structural
 expectations.
+</details>
+
+<details><summary>Why does the batch job refuse to store a dictionary fallback?</summary>
+
+Entries never expire. A fallback saved because the model was down for a minute
+would be served to every later visitor until a repair run replaced it. Leaving
+it out means the next run, or the next visitor, tries the model again. Live
+lookups do store fallbacks, which is why the script's repair job looks for them.
 </details>
 
 <details><summary>Is the model name part of the cache key?</summary>
