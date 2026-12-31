@@ -21,7 +21,17 @@ import {
   recordOutcome,
 } from './metrics'
 import { buildEntryCreator, classifyChannel, recordActivity } from './activityLog'
-import { clientIp, isOverLlmBudget, llmGuard, recordLlmSpend, refuseOverBudget } from './abuseGuard'
+import {
+  clientIp,
+  isOverLlmBudget,
+  llmGuard,
+  recordLlmSpend,
+  refuseOverBudget,
+  systemLlmLimiter,
+  SystemLlmLimitError,
+  type SystemLlmLimiter,
+  type SystemLlmReservation,
+} from './abuseGuard'
 import type { UsageService } from './usage'
 import { MeterError, QuotaDeniedError, type Ticket } from './usage/meter'
 import { sendMeterError } from './usage/http'
@@ -713,22 +723,62 @@ function meterFor(
   req: Request,
   res: Response,
   lookup: ParsedLookup,
-  usage: UsageService | undefined
+  usage: UsageService | undefined,
+  systemLimiter: SystemLlmLimiter
 ): { meter?: () => Promise<Ticket>; ticket: () => Ticket | undefined } {
-  if (!usage) return { ticket: () => undefined }
-  let ticket: Ticket | undefined
   const { principal } = identityOf(req, res)
+  const checkSystem = principal.kind !== 'owner'
+  if (!usage && !checkSystem) return { ticket: () => undefined }
+  let ticket: Ticket | undefined
   return {
     meter: async () => {
-      ticket = await usage.meter.reserve({
-        principal,
-        action: 'lookup',
-        channel: classifyChannel(req.get('origin')),
-        word: lookup.text,
-        sourceLang: lookup.sourceLang,
-        targetLang: lookup.targetLang,
-      })
-      return ticket
+      if (checkSystem) await systemLimiter.assertAvailable()
+      const baseTicket = usage
+        ? await usage.meter.reserve({
+            principal,
+            action: 'lookup',
+            channel: classifyChannel(req.get('origin')),
+            word: lookup.text,
+            sourceLang: lookup.sourceLang,
+            targetLang: lookup.targetLang,
+          })
+        : undefined
+      let slot: SystemLlmReservation | undefined
+      if (checkSystem) {
+        try {
+          slot = await systemLimiter.reserve()
+        } catch (err) {
+          if (baseTicket) void baseTicket.settle({ charged: false }).catch(() => undefined)
+          throw err
+        }
+      }
+      if (baseTicket) {
+        const wrapped: Ticket = {
+          source: baseTicket.source,
+          route: baseTicket.route,
+          ...(baseTicket.pool ? { pool: baseTicket.pool } : {}),
+          ...(baseTicket.wouldDeny ? { wouldDeny: baseTicket.wouldDeny } : {}),
+          usage: baseTicket.usage,
+          allowance: (charged) => baseTicket.allowance(charged),
+          async settle(outcome) {
+            await Promise.all([
+              baseTicket.settle(outcome),
+              slot ? slot.release(outcome.charged) : Promise.resolve(),
+            ])
+          },
+        }
+        ticket = wrapped
+        return wrapped
+      }
+      return {
+        source: 'unmetered',
+        route: 'full',
+        usage: { add() {} },
+        allowance: () => null,
+        async settle(outcome) {
+          if (slot) await slot.release(outcome.charged)
+        },
+      }
     },
     ticket: () => ticket,
   }
@@ -750,6 +800,8 @@ export interface TranslateRouterOptions {
   usage?: UsageService
   /** `auth({ authRequired: false })`: sets `req.auth` for a valid token, ignores a missing or invalid one. */
   optionalJwt?: RequestHandler
+  /** System-wide hourly/daily LLM cap (defaults to the shared process limiter). */
+  systemLimiter?: SystemLlmLimiter
 }
 
 /** Builds the /api router with GET /translate/:text and GET /translate-stream/:text mounted under /api. */
@@ -759,7 +811,7 @@ export function createTranslateRouter(
   options: TranslateRouterOptions = {}
 ): Router {
   const router = Router()
-  const { usage } = options
+  const { usage, systemLimiter = systemLlmLimiter } = options
   // Identity first: the per-minute limiter skips the owner and keys signed-in users by sub.
   const identity: RequestHandler[] = options.optionalJwt ? [options.optionalJwt, identify] : [identify]
 
@@ -780,7 +832,7 @@ export function createTranslateRouter(
           return
         }
 
-        const metered = meterFor(req, res, lookup, usage)
+        const metered = meterFor(req, res, lookup, usage, systemLimiter)
         const started = Date.now()
         const outcome = await translate(lookup, llmRouterFor(req), dictionary, cache, {
           client: entryCreatorFromReq(req, res),
@@ -860,7 +912,7 @@ export function createTranslateRouter(
         writeSse(res, event, data)
       }
 
-      const metered = meterFor(req, res, lookup, usage)
+      const metered = meterFor(req, res, lookup, usage, systemLimiter)
       const started = Date.now()
       let firstPartialMs: number | undefined
       try {
@@ -894,7 +946,10 @@ export function createTranslateRouter(
       } catch (err) {
         if (!streaming && !closed && sendMeterError(res, err)) return
         if (err instanceof MeterError) {
-          send('error', err instanceof QuotaDeniedError ? err.toBody() : { error: 'internal' })
+          send(
+            'error',
+            err instanceof QuotaDeniedError || err instanceof SystemLlmLimitError ? err.toBody() : { error: 'internal' }
+          )
         } else if ((err as { code?: string })?.code === 'not_found') {
           send('error', { error: 'not_found' })
         } else {

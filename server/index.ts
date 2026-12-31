@@ -1,5 +1,10 @@
 import {
   DICTIONARY_API_BASE,
+  LLM_ANON_DAILY_BUDGET_PER_IP,
+  LLM_BLOCK_BOTS,
+  LLM_DAILY_BUDGET_PER_IP,
+  LLM_GLOBAL_DAILY_LIMIT,
+  LLM_GLOBAL_HOURLY_LIMIT,
   MERRIAM_WEBSTER_API_KEY,
   MONGODB_DB,
   MONGODB_URI,
@@ -52,6 +57,10 @@ if (MONGODB_URI) {
     `[usage] enforcement=${s.enforcement} freeTier=${s.freeTierEnabled ? 'on' : 'paused'} ` +
       `budget=$${s.freeTierDailyUsd}/day $${s.freeTierMonthlyUsd}/month pacing=${s.pacing} ` +
       `anon=${s.anonDailyPerIp}/IP/day (share ${s.anonShare}) verified=${s.userDailyFree}/day member=${s.memberDailyLimit}/day`
+  )
+  console.log(
+    `[abuse-guard] system=${LLM_GLOBAL_HOURLY_LIMIT}/hr ${LLM_GLOBAL_DAILY_LIMIT}/day ` +
+      `perIp=${LLM_DAILY_BUDGET_PER_IP}/24h anon=${LLM_ANON_DAILY_BUDGET_PER_IP}/24h bots=${LLM_BLOCK_BOTS ? 'block' : 'allow'}`
   )
 }
 

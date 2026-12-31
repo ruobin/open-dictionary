@@ -3,6 +3,8 @@ import type { Request, Response } from 'express'
 import {
   ClientBlocklist,
   LlmBudget,
+  SystemLlmLimiter,
+  SystemLlmLimitError,
   anonLlmBudget,
   isCrawlerUserAgent,
   isOverLlmBudget,
@@ -196,5 +198,69 @@ describe('anonymous abuse-guard backstop', () => {
     const next = fakeReqRes('2001:db8:abcd:1::999', { kind: 'anon', ipKey })
     llmGuard(next.req, next.res, vi.fn())
     expect(isOverLlmBudget(next.res, false)).toBe(true)
+  })
+})
+
+describe('SystemLlmLimiter', () => {
+  it('enforces the hourly limit and resets on the next UTC hour without losing the daily count', async () => {
+    let clock = new Date('2026-12-31T09:15:00Z')
+    const limiter = new SystemLlmLimiter({ hourlyLimit: 2, dailyLimit: 5, getDb: () => null, now: () => clock })
+
+    const r1 = await limiter.reserve()
+    await r1.release(true)
+    const r2 = await limiter.reserve()
+    await r2.release(true)
+
+    await expect(limiter.assertAvailable()).rejects.toMatchObject({
+      name: 'SystemLlmLimitError',
+      reason: 'system_hourly_limit',
+      limit: 2,
+      used: 2,
+    })
+    await expect(limiter.reserve()).rejects.toBeInstanceOf(SystemLlmLimitError)
+
+    // Advance to next UTC hour: hourly resets, daily still has 2/5 used.
+    clock = new Date('2026-12-31T10:00:00Z')
+    await expect(limiter.assertAvailable()).resolves.toBeUndefined()
+    for (let i = 0; i < 2; i++) await (await limiter.reserve()).release(true)
+    // Next hour again -> 4/5 used; 1 more hits daily cap (5/5).
+    clock = new Date('2026-12-31T11:00:00Z')
+    await (await limiter.reserve()).release(true)
+    await expect(limiter.assertAvailable()).rejects.toMatchObject({
+      reason: 'system_daily_limit',
+      limit: 5,
+      used: 5,
+    })
+    await expect(limiter.reserve()).rejects.toMatchObject({ reason: 'system_daily_limit' })
+
+    // Next UTC day resets both.
+    clock = new Date('2027-01-01T00:00:00Z')
+    await expect(limiter.reserve()).resolves.toBeDefined()
+  })
+
+  it('refunds both hourly and daily slots when released uncharged, and undoes daily if hourly fails', async () => {
+    let clock = new Date('2026-12-31T09:00:00Z')
+    const limiter = new SystemLlmLimiter({ hourlyLimit: 1, dailyLimit: 2, getDb: () => null, now: () => clock })
+
+    // Reserve then refund (LLM failed): slot is available again.
+    const failed = await limiter.reserve()
+    await failed.release(false)
+    await failed.release(false) // idempotent
+    const ok = await limiter.reserve()
+    await ok.release(true)
+
+    // Second call in same hour hits hourly limit and must NOT consume the remaining daily slot.
+    await expect(limiter.reserve()).rejects.toMatchObject({ reason: 'system_hourly_limit' })
+
+    clock = new Date('2026-12-31T10:00:00Z')
+    const secondDaily = await limiter.reserve()
+    await secondDaily.release(true)
+    await expect(limiter.reserve()).rejects.toMatchObject({ reason: 'system_daily_limit' })
+  })
+
+  it('limit 0 disables a cap', async () => {
+    const limiter = new SystemLlmLimiter({ hourlyLimit: 0, dailyLimit: 0, getDb: () => null })
+    for (let i = 0; i < 10; i++) await (await limiter.reserve()).release(true)
+    await expect(limiter.assertAvailable()).resolves.toBeUndefined()
   })
 })

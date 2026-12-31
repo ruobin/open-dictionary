@@ -1,4 +1,5 @@
 import type { Response } from 'express'
+import { SystemLlmLimitError } from '../abuseGuard'
 import { AccountBlockedError, GenerationUnavailableError, QuotaDeniedError } from './meter'
 
 /**
@@ -7,7 +8,7 @@ import { AccountBlockedError, GenerationUnavailableError, QuotaDeniedError } fro
  * 429 to "rate limited", still show something sensible.
  */
 export function sendMeterError(res: Response, err: unknown): boolean {
-  if (err instanceof QuotaDeniedError) {
+  if (err instanceof QuotaDeniedError || err instanceof SystemLlmLimitError) {
     res.setHeader('Retry-After', String(err.retryAfterSeconds))
     res.status(429).json(err.toBody())
     return true

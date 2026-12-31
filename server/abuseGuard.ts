@@ -1,8 +1,16 @@
 import { BlockList, isIP } from 'node:net'
 import type { Request, Response, NextFunction } from 'express'
+import type { Collection, Db } from 'mongodb'
 import { getMongoDb } from './db'
 import { parseUserAgent } from './util/userAgent'
-import { LLM_ANON_DAILY_BUDGET_PER_IP, LLM_BLOCK_BOTS, LLM_DAILY_BUDGET_PER_IP } from './config'
+import {
+  LLM_ANON_DAILY_BUDGET_PER_IP,
+  LLM_BLOCK_BOTS,
+  LLM_DAILY_BUDGET_PER_IP,
+  LLM_GLOBAL_DAILY_LIMIT,
+  LLM_GLOBAL_HOURLY_LIMIT,
+} from './config'
+import { MeterError } from './usage/meter'
 
 /**
  * LLM abuse guard. Per-minute rate limits alone don't cap daily token spend:
@@ -375,3 +383,288 @@ export function budgetSnapshot(n = 50): {
 } {
   return { limit: llmBudget.limit, windowHours: WINDOW_HOURS, top: llmBudget.top(n) }
 }
+
+// ---------------------------------------------------------------------------
+// System-wide hourly and daily LLM call caps (all non-owner users combined)
+// ---------------------------------------------------------------------------
+
+export type SystemLlmLimitReason = 'system_hourly_limit' | 'system_daily_limit'
+
+export interface SystemLlmLimitBody {
+  error: 'rate_limited'
+  reason: SystemLlmLimitReason
+  limit: number
+  used: number
+  resetAt: string
+}
+
+/** Raised when the whole-system hourly or daily paid LLM call cap is reached. */
+export class SystemLlmLimitError extends MeterError {
+  constructor(
+    readonly reason: SystemLlmLimitReason,
+    readonly limit: number,
+    readonly used: number,
+    readonly resetAt: Date
+  ) {
+    super(`system LLM limit exceeded: ${reason}`)
+    this.name = 'SystemLlmLimitError'
+  }
+
+  get retryAfterSeconds(): number {
+    return Math.max(1, Math.ceil((this.resetAt.getTime() - Date.now()) / 1000))
+  }
+
+  toBody(): SystemLlmLimitBody {
+    return {
+      error: 'rate_limited',
+      reason: this.reason,
+      limit: this.limit,
+      used: this.used,
+      resetAt: this.resetAt.toISOString(),
+    }
+  }
+}
+
+export interface SystemLlmReservation {
+  /** Keeps the reserved slot when `charged` is true; refunds it otherwise. Idempotent. */
+  release(charged: boolean): Promise<void>
+}
+
+interface SystemCounterDoc {
+  _id: string
+  n: number
+  costMicros: number
+  expiresAt: Date
+}
+
+function utcHourKey(now: Date): string {
+  return `h:${now.toISOString().slice(0, 13)}/global`
+}
+
+function utcDayKey(now: Date): string {
+  return `d:${now.toISOString().slice(0, 10)}/global`
+}
+
+function nextUtcHour(now: Date): Date {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), now.getUTCHours() + 1))
+}
+
+function nextUtcDay(now: Date): Date {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1))
+}
+
+function isDuplicateKeyError(err: unknown): boolean {
+  return (err as { code?: number } | null)?.code === 11000
+}
+
+async function mongoTryIncrement(
+  col: Collection<SystemCounterDoc>,
+  id: string,
+  limit: number,
+  expiresAt: Date
+): Promise<number | null> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const doc = await col.findOneAndUpdate(
+        { _id: id, n: { $lte: limit - 1 } },
+        { $inc: { n: 1 }, $setOnInsert: { costMicros: 0, expiresAt } },
+        { upsert: true, returnDocument: 'after' }
+      )
+      return doc ? doc.n : null
+    } catch (err) {
+      if (!isDuplicateKeyError(err)) throw err
+    }
+  }
+  return null
+}
+
+async function mongoDecrement(col: Collection<SystemCounterDoc>, id: string): Promise<void> {
+  await col.updateOne({ _id: id, n: { $gt: 0 } }, { $inc: { n: -1 } })
+}
+
+export interface SystemLlmLimiterOptions {
+  hourlyLimit: number
+  dailyLimit: number
+  getDb?: () => Db | null
+  now?: () => Date
+}
+
+/**
+ * Atomic whole-system cap on paid LLM calls across all non-owner users.
+ * Persists counters in MongoDB `usage_counters` when connected (survives
+ * restarts), with an in-memory fallback when MongoDB is unavailable.
+ */
+export class SystemLlmLimiter {
+  readonly hourlyLimit: number
+  readonly dailyLimit: number
+  private readonly getDb: () => Db | null
+  private readonly now: () => Date
+  private readonly mem = new Map<string, { n: number; expiresAtMs: number }>()
+
+  constructor(opts: SystemLlmLimiterOptions) {
+    this.hourlyLimit = opts.hourlyLimit
+    this.dailyLimit = opts.dailyLimit
+    this.getDb = opts.getDb ?? getMongoDb
+    this.now = opts.now ?? (() => new Date())
+  }
+
+  private memCount(id: string, nowMs: number): number {
+    const entry = this.mem.get(id)
+    if (!entry) return 0
+    if (entry.expiresAtMs <= nowMs) {
+      this.mem.delete(id)
+      return 0
+    }
+    return entry.n
+  }
+
+  private memTryIncrement(id: string, limit: number, expiresAtMs: number, nowMs: number): number | null {
+    const current = this.memCount(id, nowMs)
+    if (current >= limit) return null
+    const next = current + 1
+    this.mem.set(id, { n: next, expiresAtMs })
+    if (this.mem.size > 200) {
+      for (const [k, v] of this.mem) if (v.expiresAtMs <= nowMs) this.mem.delete(k)
+    }
+    return next
+  }
+
+  private memDecrement(id: string, nowMs: number): void {
+    const current = this.memCount(id, nowMs)
+    if (current <= 0) return
+    const entry = this.mem.get(id)
+    if (entry) entry.n = current - 1
+  }
+
+  private col(): Collection<SystemCounterDoc> | null {
+    return this.getDb()?.collection<SystemCounterDoc>('usage_counters') ?? null
+  }
+
+  /** Fast read-only pre-check so saturated system limits reject before touching per-user quotas. */
+  async assertAvailable(): Promise<void> {
+    if (this.hourlyLimit <= 0 && this.dailyLimit <= 0) return
+    const t = this.now()
+    const nowMs = t.getTime()
+    const dayKey = utcDayKey(t)
+    const hourKey = utcHourKey(t)
+    let dayUsed = 0
+    let hourUsed = 0
+    const col = this.col()
+    if (col) {
+      try {
+        const ids = [...(this.dailyLimit > 0 ? [dayKey] : []), ...(this.hourlyLimit > 0 ? [hourKey] : [])]
+        const docs = await col.find({ _id: { $in: ids } }).toArray()
+        const byId = new Map(docs.map((d) => [d._id, d.n]))
+        dayUsed = byId.get(dayKey) ?? 0
+        hourUsed = byId.get(hourKey) ?? 0
+      } catch (err) {
+        console.warn('[abuse-guard] system limit read failed (using in-memory fallback):', err)
+        dayUsed = this.memCount(dayKey, nowMs)
+        hourUsed = this.memCount(hourKey, nowMs)
+      }
+    } else {
+      dayUsed = this.memCount(dayKey, nowMs)
+      hourUsed = this.memCount(hourKey, nowMs)
+    }
+    if (this.dailyLimit > 0 && dayUsed >= this.dailyLimit) {
+      throw new SystemLlmLimitError('system_daily_limit', this.dailyLimit, dayUsed, nextUtcDay(t))
+    }
+    if (this.hourlyLimit > 0 && hourUsed >= this.hourlyLimit) {
+      throw new SystemLlmLimitError('system_hourly_limit', this.hourlyLimit, hourUsed, nextUtcHour(t))
+    }
+  }
+
+  /** Atomically reserves one hourly + one daily slot right before calling the LLM. */
+  async reserve(): Promise<SystemLlmReservation> {
+    if (this.hourlyLimit <= 0 && this.dailyLimit <= 0) {
+      return { release: async () => undefined }
+    }
+    const t = this.now()
+    const nowMs = t.getTime()
+    const dayKey = utcDayKey(t)
+    const hourKey = utcHourKey(t)
+    const dayResetAt = nextUtcDay(t)
+    const hourResetAt = nextUtcHour(t)
+    const dayExpiresAt = new Date(dayResetAt.getTime() + 2 * 86_400_000)
+    const hourExpiresAt = new Date(hourResetAt.getTime() + 2 * HOUR_MS)
+
+    const col = this.col()
+    if (col) {
+      let dayReserved = false
+      let hourReserved = false
+      try {
+        if (this.dailyLimit > 0) {
+          const used = await mongoTryIncrement(col, dayKey, this.dailyLimit, dayExpiresAt)
+          if (used === null) {
+            throw new SystemLlmLimitError('system_daily_limit', this.dailyLimit, this.dailyLimit, dayResetAt)
+          }
+          dayReserved = true
+        }
+        if (this.hourlyLimit > 0) {
+          const used = await mongoTryIncrement(col, hourKey, this.hourlyLimit, hourExpiresAt)
+          if (used === null) {
+            if (dayReserved) await mongoDecrement(col, dayKey).catch(() => undefined)
+            throw new SystemLlmLimitError('system_hourly_limit', this.hourlyLimit, this.hourlyLimit, hourResetAt)
+          }
+          hourReserved = true
+        }
+        let released = false
+        return {
+          async release(charged) {
+            if (released || charged) {
+              released = true
+              return
+            }
+            released = true
+            await Promise.all([
+              ...(hourReserved ? [mongoDecrement(col, hourKey)] : []),
+              ...(dayReserved ? [mongoDecrement(col, dayKey)] : []),
+            ]).catch((err) => console.warn('[abuse-guard] failed to refund system limit counter:', err))
+          },
+        }
+      } catch (err) {
+        if (err instanceof SystemLlmLimitError) throw err
+        if (dayReserved) await mongoDecrement(col, dayKey).catch(() => undefined)
+        if (hourReserved) await mongoDecrement(col, hourKey).catch(() => undefined)
+        console.warn('[abuse-guard] system limit Mongo reserve failed (using in-memory fallback):', err)
+      }
+    }
+
+    // In-memory atomic reserve (tests, Mongo-less dev, or Mongo error fallback).
+    let dayReserved = false
+    let hourReserved = false
+    if (this.dailyLimit > 0) {
+      const used = this.memTryIncrement(dayKey, this.dailyLimit, dayExpiresAt.getTime(), nowMs)
+      if (used === null) {
+        throw new SystemLlmLimitError('system_daily_limit', this.dailyLimit, this.dailyLimit, dayResetAt)
+      }
+      dayReserved = true
+    }
+    if (this.hourlyLimit > 0) {
+      const used = this.memTryIncrement(hourKey, this.hourlyLimit, hourExpiresAt.getTime(), nowMs)
+      if (used === null) {
+        if (dayReserved) this.memDecrement(dayKey, nowMs)
+        throw new SystemLlmLimitError('system_hourly_limit', this.hourlyLimit, this.hourlyLimit, hourResetAt)
+      }
+      hourReserved = true
+    }
+    let released = false
+    return {
+      release: async (charged) => {
+        if (released || charged) {
+          released = true
+          return
+        }
+        released = true
+        const releaseMs = this.now().getTime()
+        if (hourReserved) this.memDecrement(hourKey, releaseMs)
+        if (dayReserved) this.memDecrement(dayKey, releaseMs)
+      },
+    }
+  }
+}
+
+export const systemLlmLimiter = new SystemLlmLimiter({
+  hourlyLimit: LLM_GLOBAL_HOURLY_LIMIT,
+  dailyLimit: LLM_GLOBAL_DAILY_LIMIT,
+})

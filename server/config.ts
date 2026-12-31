@@ -64,6 +64,15 @@ export const LLM_DAILY_BUDGET_PER_IP = Number.isFinite(parsedLlmBudget) && parse
 const parsedAnonLlmBudget = parseInt(process.env.LLM_ANON_DAILY_BUDGET_PER_IP ?? '5', 10)
 export const LLM_ANON_DAILY_BUDGET_PER_IP =
   Number.isFinite(parsedAnonLlmBudget) && parsedAnonLlmBudget >= 0 ? parsedAnonLlmBudget : 5
+// System-wide (all non-owner users combined) hard caps on paid LLM calls per
+// UTC hour and UTC day. Persisted in MongoDB `usage_counters` when connected
+// (with an in-memory fallback). 0 disables each cap.
+const parsedGlobalHourly = parseInt(process.env.LLM_GLOBAL_HOURLY_LIMIT ?? '20', 10)
+export const LLM_GLOBAL_HOURLY_LIMIT =
+  Number.isFinite(parsedGlobalHourly) && parsedGlobalHourly >= 0 ? parsedGlobalHourly : 20
+const parsedGlobalDaily = parseInt(process.env.LLM_GLOBAL_DAILY_LIMIT ?? '100', 10)
+export const LLM_GLOBAL_DAILY_LIMIT =
+  Number.isFinite(parsedGlobalDaily) && parsedGlobalDaily >= 0 ? parsedGlobalDaily : 100
 // Refuse self-identified crawlers/scripts (GPTBot, curl, python-requests, …)
 // on LLM-backed routes. Set to 0/false to allow them.
 export const LLM_BLOCK_BOTS = !/^(0|false|no|off)$/i.test(process.env.LLM_BLOCK_BOTS ?? '1')

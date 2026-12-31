@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net'
 import express from 'express'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTranslateRouter, translate } from './translate'
+import { SystemLlmLimiter } from './abuseGuard'
 import type { LlmProvider, LlmTranslationContent } from './providers/llm'
 import type { DictionaryProvider } from './providers/dictionary'
 import type { TranslationCache } from './cache/translationCache'
@@ -158,7 +159,11 @@ describe('translate routes — metering over HTTP', () => {
   let ipSeq = 0
   const get = (url: string): Promise<Response> => fetch(url, { headers: { 'x-forwarded-for': `10.9.0.${(ipSeq += 1)}` } })
 
-  async function withServer<T>(settings: Partial<UsageSettings>, fn: (base: string, llm: ReturnType<typeof provider>) => Promise<T>): Promise<T> {
+  async function withServer<T>(
+    settings: Partial<UsageSettings>,
+    fn: (base: string, llm: ReturnType<typeof provider>) => Promise<T>,
+    opts: { systemLimiter?: SystemLlmLimiter } = {}
+  ): Promise<T> {
     setPricesForTests(new Map([['llm:test:cheap', { inputUsdPerMTok: 0.3, outputUsdPerMTok: 1.2 }]]))
     const llm = provider('llm:test:cheap')
     const app = express()
@@ -183,7 +188,7 @@ describe('translate routes — metering over HTTP', () => {
         ...settings,
       }),
     })
-    app.use('/api', createTranslateRouter(noDictionary(), null, { usage }))
+    app.use('/api', createTranslateRouter(noDictionary(), null, { usage, ...(opts.systemLimiter ? { systemLimiter: opts.systemLimiter } : {}) }))
     const server: Server = createServer(app)
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     try {
@@ -226,5 +231,27 @@ describe('translate routes — metering over HTTP', () => {
       expect(plain.status).toBe(200)
       expect(plain.headers.get('x-generation')).toBe('charged')
     })
+  })
+
+  it('enforces the whole-system hourly limit across distinct IPs and returns 429', async () => {
+    const systemLimiter = new SystemLlmLimiter({ hourlyLimit: 2, dailyLimit: 100, getDb: () => null })
+    await withServer(
+      {},
+      async (base, llm) => {
+        expect((await get(`${base}/api/translate/${uniqueReq().text}`)).status).toBe(200)
+        expect((await get(`${base}/api/translate/${uniqueReq().text}`)).status).toBe(200)
+        const third = await get(`${base}/api/translate-stream/${uniqueReq().text}`)
+        expect(third.status).toBe(429)
+        expect(Number(third.headers.get('retry-after'))).toBeGreaterThan(0)
+        expect(await third.json()).toMatchObject({
+          error: 'rate_limited',
+          reason: 'system_hourly_limit',
+          limit: 2,
+          used: 2,
+        })
+        expect(llm.calls).toBe(2)
+      },
+      { systemLimiter }
+    )
   })
 })

@@ -8,7 +8,14 @@ import { definitionsSimilar } from './providers/llm'
 import type { LlmService } from './llm/service'
 import { LANGUAGES } from '../shared/languages'
 import { MORE_EXAMPLES_RATE_LIMIT_RPM } from './config'
-import { llmGuard, recordLlmSpend, refuseOverBudget } from './abuseGuard'
+import {
+  llmGuard,
+  recordLlmSpend,
+  refuseOverBudget,
+  systemLlmLimiter,
+  type SystemLlmLimiter,
+  type SystemLlmReservation,
+} from './abuseGuard'
 import { classifyChannel } from './activityLog'
 import type { UsageService } from './usage'
 import type { Ticket } from './usage/meter'
@@ -112,11 +119,13 @@ export interface MoreExamplesRouterOptions {
    *  of the word's cached entry ({@link resolveSenseDefinition}); without it
    *  (no MongoDB, tests) the definition cannot be checked and is used as sent. */
   cache?: TranslationCache | null
+  /** System-wide hourly/daily LLM cap (defaults to the shared process limiter). */
+  systemLimiter?: SystemLlmLimiter
 }
 
 export function createMoreExamplesRouter(options: MoreExamplesRouterOptions = {}): Router {
   const router = Router()
-  const { usage, cache: translationCache } = options
+  const { usage, cache: translationCache, systemLimiter = systemLlmLimiter } = options
   const identity: RequestHandler[] = options.optionalJwt ? [options.optionalJwt, identify] : [identify]
 
   router.get(
@@ -126,6 +135,7 @@ export function createMoreExamplesRouter(options: MoreExamplesRouterOptions = {}
     llmGuard,
     async (req: Request, res: Response, next: NextFunction) => {
       let ticket: Ticket | undefined
+      let systemSlot: SystemLlmReservation | undefined
       let charged = false
       let providerId: string | undefined
       try {
@@ -174,6 +184,8 @@ export function createMoreExamplesRouter(options: MoreExamplesRouterOptions = {}
         // Quota check (docs/design-llm-usage-quotas.md §5.3): one uncached
         // batch is one generation, on the same model route as lookups.
         const { principal } = identityOf(req, res)
+        const checkSystem = principal.kind !== 'owner'
+        if (checkSystem) await systemLimiter.assertAvailable()
         if (usage) {
           ticket = await usage.meter.reserve({
             principal,
@@ -183,6 +195,9 @@ export function createMoreExamplesRouter(options: MoreExamplesRouterOptions = {}
             sourceLang: normalized.sourceLang,
             targetLang: normalized.targetLang,
           })
+        }
+        if (checkSystem) {
+          systemSlot = await systemLimiter.reserve()
         }
         const llm = ticket?.route === 'metered' ? (svc.currentMetered?.() ?? svc.current()) : svc.current()
         if (!llm) {
@@ -222,6 +237,11 @@ export function createMoreExamplesRouter(options: MoreExamplesRouterOptions = {}
         if (sendMeterError(res, err)) return
         next(err)
       } finally {
+        if (systemSlot) {
+          void systemSlot
+            .release(charged)
+            .catch((err: unknown) => console.warn('[abuse-guard] system limit release failed (non-fatal):', err))
+        }
         if (ticket) {
           void ticket
             .settle({ charged, ...(providerId ? { providerId } : {}) })
