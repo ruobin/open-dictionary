@@ -56,6 +56,7 @@ import {
   parseBlockTarget,
   removeBlocked,
 } from '../abuseGuard'
+import { alertService } from '../alerts'
 import type { LlmService } from '../llm/service'
 import type { UsageService } from '../usage'
 import type { PaymentService } from '../payments/service'
@@ -1214,6 +1215,49 @@ export function createAdminRouter(llmService: LlmService, opts: AdminRouterOptio
         res.status(503).json({ error: 'mongo_unavailable' })
         return
       }
+      next(err)
+    }
+  })
+
+  // --- Abnormal-activity alerts & auto-pause controls (server/alerts.ts) ---
+
+  router.get('/alerts/status', async (_req, res, next) => {
+    try {
+      res.json({ ...alertService.status(), recent: await alertService.recentAlerts(25) })
+    } catch (err) {
+      next(err)
+    }
+  })
+
+  router.post('/alerts/test', async (req, res, next) => {
+    try {
+      const result = await alertService.sendTestEmail()
+      await recordAudit({
+        actor: actorSub(req),
+        ip: reqIp(req),
+        action: 'alerts.test',
+        diff: { ok: result.ok, transport: result.transport },
+      })
+      if (!result.ok) {
+        res.status(result.transport === 'none' ? 400 : 502).json(result)
+        return
+      }
+      res.json(result)
+    } catch (err) {
+      next(err)
+    }
+  })
+
+  router.post('/alerts/resume-anon', async (req, res, next) => {
+    try {
+      alertService.clearAnonPause()
+      await recordAudit({
+        actor: actorSub(req),
+        ip: reqIp(req),
+        action: 'alerts.resume_anon',
+      })
+      res.json({ ok: true, status: alertService.status() })
+    } catch (err) {
       next(err)
     }
   })

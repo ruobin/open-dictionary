@@ -11,11 +11,16 @@ import { MORE_EXAMPLES_RATE_LIMIT_RPM } from './config'
 import {
   llmGuard,
   recordLlmSpend,
+  refuseAnonAutoPaused,
+  refuseMissingOrigin,
   refuseOverBudget,
   systemLlmLimiter,
+  SystemLlmLimitError,
   type SystemLlmLimiter,
   type SystemLlmReservation,
 } from './abuseGuard'
+import { alertService } from './alerts'
+import { QuotaDeniedError } from './usage/meter'
 import { classifyChannel } from './activityLog'
 import type { UsageService } from './usage'
 import type { Ticket } from './usage/meter'
@@ -155,7 +160,9 @@ export function createMoreExamplesRouter(options: MoreExamplesRouterOptions = {}
           }
         }
 
-        if (refuseOverBudget(res, true, usage?.settings().enforcement === 'on')) return
+        if (refuseMissingOrigin(req, res, true)) return
+        if (refuseAnonAutoPaused(req, res, true)) return
+        if (refuseOverBudget(res, true, usage?.settings().enforcement === 'on', req)) return
 
         // Before anything is charged or generated: the definition must name a
         // real sense of this word, and the prompt gets the server's copy of it.
@@ -219,7 +226,17 @@ export function createMoreExamplesRouter(options: MoreExamplesRouterOptions = {}
         )
         charged = result.examples.length > 0
 
-        if (principal.kind !== 'owner') recordLlmSpend(req, res)
+        if (principal.kind !== 'owner') {
+          recordLlmSpend(req, res)
+          if (principal.kind === 'anon') {
+            alertService.recordAnonLlmEvent({
+              ip: principal.ip,
+              ipKey: principal.ipKey,
+              ua: req.get('user-agent'),
+              outcome: 'llm',
+            })
+          }
+        }
 
         if (col) {
           await col
@@ -234,6 +251,20 @@ export function createMoreExamplesRouter(options: MoreExamplesRouterOptions = {}
         if (ticket?.source === 'free' && charged) res.setHeader('X-Generation', 'charged')
         res.json({ examples: result.examples })
       } catch (err) {
+        if (err instanceof SystemLlmLimitError) {
+          alertService.recordSystemLimitHit(err)
+        } else if (err instanceof QuotaDeniedError) {
+          const { principal } = identityOf(req, res)
+          if (principal.kind === 'anon') {
+            alertService.recordAnonLlmEvent({
+              ip: principal.ip,
+              ipKey: principal.ipKey,
+              ua: req.get('user-agent'),
+              outcome: 'refused',
+              reason: err.reason,
+            })
+          }
+        }
         if (sendMeterError(res, err)) return
         next(err)
       } finally {

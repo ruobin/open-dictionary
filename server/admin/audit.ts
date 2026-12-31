@@ -34,6 +34,8 @@ export type AdminAuditAction =
   | 'account.update'
   | 'llm.metered.update'
   | 'entry.regenerate'
+  | 'alerts.test'
+  | 'alerts.resume_anon'
 
 export interface AdminAuditTarget {
   providerId?: string

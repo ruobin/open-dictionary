@@ -6,6 +6,7 @@ import {
   SystemLlmLimiter,
   SystemLlmLimitError,
   anonLlmBudget,
+  hasValidBrowserOrigin,
   isCrawlerUserAgent,
   isOverLlmBudget,
   llmGuard,
@@ -262,5 +263,44 @@ describe('SystemLlmLimiter', () => {
     const limiter = new SystemLlmLimiter({ hourlyLimit: 0, dailyLimit: 0, getDb: () => null })
     for (let i = 0; i < 10; i++) await (await limiter.reserve()).release(true)
     await expect(limiter.assertAvailable()).resolves.toBeUndefined()
+  })
+})
+
+describe('hasValidBrowserOrigin', () => {
+  const reqWith = (headers: Record<string, string | undefined>): Request =>
+    ({
+      get: (name: string) => headers[name.toLowerCase()],
+    }) as unknown as Request
+
+  it('allows same-origin SPA, matching Referer, matching Origin, and the Chrome extension', () => {
+    expect(hasValidBrowserOrigin(reqWith({ 'sec-fetch-site': 'same-origin' }), 'https://dict.ai-dictionary.org')).toBe(true)
+    expect(
+      hasValidBrowserOrigin(
+        reqWith({ referer: 'https://dict.ai-dictionary.org/word/hello' }),
+        'https://dict.ai-dictionary.org'
+      )
+    ).toBe(true)
+    expect(
+      hasValidBrowserOrigin(
+        reqWith({ host: 'ai-dictionary.org', referer: 'https://ai-dictionary.org/word/hello' }),
+        'https://dict.ai-dictionary.org'
+      )
+    ).toBe(true)
+    expect(
+      hasValidBrowserOrigin(
+        reqWith({ origin: 'chrome-extension://mliclnamclidbemdcahklcdoikncablf' }),
+        'https://dict.ai-dictionary.org'
+      )
+    ).toBe(true)
+  })
+
+  it('rejects direct API calls with no Origin/Referer and mismatched foreign origins', () => {
+    expect(hasValidBrowserOrigin(reqWith({ host: 'dict.ai-dictionary.org' }), 'https://dict.ai-dictionary.org')).toBe(false)
+    expect(
+      hasValidBrowserOrigin(
+        reqWith({ host: 'dict.ai-dictionary.org', referer: 'https://evil.example/scrape' }),
+        'https://dict.ai-dictionary.org'
+      )
+    ).toBe(false)
   })
 })

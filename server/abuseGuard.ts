@@ -4,12 +4,15 @@ import type { Collection, Db } from 'mongodb'
 import { getMongoDb } from './db'
 import { parseUserAgent } from './util/userAgent'
 import {
+  ALLOWED_ORIGINS,
   LLM_ANON_DAILY_BUDGET_PER_IP,
   LLM_BLOCK_BOTS,
   LLM_DAILY_BUDGET_PER_IP,
   LLM_GLOBAL_DAILY_LIMIT,
   LLM_GLOBAL_HOURLY_LIMIT,
+  LLM_REQUIRE_ORIGIN,
 } from './config'
+import { alertService } from './alerts'
 import { MeterError } from './usage/meter'
 
 /**
@@ -336,11 +339,55 @@ export function isCrawlerUserAgent(ua: string | undefined): boolean {
   return parseUserAgent(ua).type === 'bot'
 }
 
+const KNOWN_EXTENSION_ORIGIN = 'chrome-extension://mliclnamclidbemdcahklcdoikncablf'
+
+function originOfUrl(raw: string | undefined): string | null {
+  if (!raw) return null
+  try {
+    return new URL(raw).origin.toLowerCase()
+  } catch {
+    return null
+  }
+}
+
+/**
+ * True when an anonymous request looks like it came from the web SPA or Chrome
+ * extension rather than a direct API scraper (`Referer: -`, no `Origin`):
+ *  - `Sec-Fetch-Site: same-origin`, or
+ *  - `Origin` / `Referer` matching `ALLOWED_ORIGINS`, the request's own `Host`,
+ *    or the pinned Chrome extension origin.
+ */
+export function hasValidBrowserOrigin(req: Request, allowedOriginsRaw: string = ALLOWED_ORIGINS): boolean {
+  const secFetchSite = req.get('sec-fetch-site')?.trim().toLowerCase()
+  if (secFetchSite === 'same-origin') return true
+
+  const allowed = new Set(
+    allowedOriginsRaw
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  )
+  allowed.add(KNOWN_EXTENSION_ORIGIN)
+  const host = req.get('host')?.trim().toLowerCase()
+  if (host) {
+    allowed.add(`https://${host}`)
+    allowed.add(`http://${host}`)
+  }
+
+  const origin = req.get('origin')?.trim().toLowerCase()
+  if (origin && allowed.has(origin)) return true
+
+  const refererOrigin = originOfUrl(req.get('referer'))
+  if (refererOrigin && allowed.has(refererOrigin)) return true
+
+  return false
+}
+
 /**
  * Put this in front of every route that can trigger a paid LLM call. It
- * refuses self-identified crawlers. It also sets `res.locals.llmBudgetExceeded`;
- * the handler then serves only cache hits for that client (see
- * {@link refuseOverBudget}).
+ * refuses self-identified crawlers. It also sets `res.locals.llmBudgetExceeded`,
+ * `res.locals.anonLlmBudgetExceeded`, and `res.locals.missingBrowserOrigin`;
+ * handlers then serve cache hits as usual and refuse misses.
  */
 export function llmGuard(req: Request, res: Response, next: NextFunction): void {
   // The owner is exempt from everything but the blocklist
@@ -349,14 +396,69 @@ export function llmGuard(req: Request, res: Response, next: NextFunction): void 
   const principal = principalOf(res)
   const owner = principal?.kind === 'owner'
   const anon = !principal || principal.kind === 'anon'
+  const ip = clientIp(req)
   if (!owner && LLM_BLOCK_BOTS && isCrawlerUserAgent(req.get('user-agent'))) {
+    if (anon) {
+      alertService.recordAnonLlmEvent({
+        ip,
+        ipKey: principal?.ipKey ?? ip,
+        ua: req.get('user-agent'),
+        outcome: 'refused',
+        reason: 'bot_ua',
+      })
+    }
     res.status(403).json({ error: 'forbidden' })
     return
   }
-  const ip = clientIp(req)
   res.locals.llmBudgetExceeded = !owner && llmBudget.exceeded(ip)
   res.locals.anonLlmBudgetExceeded = anon && anonLlmBudget.exceeded(principal?.ipKey ?? ip)
+  res.locals.missingBrowserOrigin = anon && LLM_REQUIRE_ORIGIN && !hasValidBrowserOrigin(req)
   next()
+}
+
+/** True when this request needs an LLM refusal check before hitting metering. */
+export function isAnonGuardTriggered(res: Response, usageEnforcing = false): boolean {
+  const principal = principalOf(res)
+  const anon = !principal || principal.kind === 'anon'
+  return (
+    isOverLlmBudget(res, usageEnforcing) ||
+    Boolean(res.locals.missingBrowserOrigin) ||
+    (anon && alertService.anonPausedUntil() !== null)
+  )
+}
+
+/** Sends a 403 when an anonymous cache-miss lacks a valid browser Origin/Referer. */
+export function refuseMissingOrigin(req: Request, res: Response, needsLlm: boolean): boolean {
+  if (!needsLlm || !res.locals.missingBrowserOrigin) return false
+  const principal = principalOf(res)
+  const ip = clientIp(req)
+  alertService.recordAnonLlmEvent({
+    ip,
+    ipKey: principal?.ipKey ?? ip,
+    ua: req.get('user-agent'),
+    outcome: 'refused',
+    reason: 'origin_required',
+  })
+  res.status(403).json({ error: 'forbidden', reason: 'origin_required' })
+  return true
+}
+
+/** Sends a 429 when distributed-scrape auto-pause is active for anonymous cache misses. */
+export function refuseAnonAutoPaused(_req: Request, res: Response, needsLlm: boolean): boolean {
+  if (!needsLlm) return false
+  const principal = principalOf(res)
+  const anon = !principal || principal.kind === 'anon'
+  if (!anon) return false
+  const until = alertService.anonPausedUntil()
+  if (!until) return false
+  const retryAfter = Math.max(1, Math.ceil((until.getTime() - Date.now()) / 1000))
+  res.setHeader('Retry-After', String(retryAfter))
+  res.status(429).json({
+    error: 'rate_limited',
+    reason: 'anon_temporarily_paused',
+    resetAt: until.toISOString(),
+  })
+  return true
 }
 
 /** True when this request has exceeded its rolling 24h abuse-guard budget.
@@ -369,8 +471,19 @@ export function isOverLlmBudget(res: Response, usageEnforcing = false): boolean 
 
 /** Sends the over-budget 429 and returns true when this request would need a
  *  paid LLM call but the client has used up its daily budget. */
-export function refuseOverBudget(res: Response, needsLlm: boolean, usageEnforcing = false): boolean {
+export function refuseOverBudget(res: Response, needsLlm: boolean, usageEnforcing = false, req?: Request): boolean {
   if (!needsLlm || !isOverLlmBudget(res, usageEnforcing)) return false
+  const principal = principalOf(res)
+  if (req && (!principal || principal.kind === 'anon')) {
+    const ip = clientIp(req)
+    alertService.recordAnonLlmEvent({
+      ip,
+      ipKey: principal?.ipKey ?? ip,
+      ua: req.get('user-agent'),
+      outcome: 'refused',
+      reason: 'daily_llm_budget',
+    })
+  }
   res.setHeader('Retry-After', '3600')
   res.status(429).json({ error: 'rate_limited', reason: 'daily_llm_budget' })
   return true

@@ -1,5 +1,6 @@
 import type { Db } from 'mongodb'
 import type { BudgetAlertSink } from './meter'
+import { alertService } from '../alerts'
 
 /**
  * Budget alerts (docs/design-llm-usage-quotas.md §4.3): 50 / 80 / 100 % of the
@@ -76,6 +77,8 @@ export function createBudgetAlerts(opts: BudgetAlertOptions): BudgetAlertSink {
         }
       }
       console.warn(`[usage-alert] ${message}`)
+      const severity = type === 'month_50' ? 'warning' : 'critical'
+      void alertService.deliverEmail({ type, severity, title: `Free LLM budget: ${type.replace(/_/g, ' ')}`, message }, at)
       const url = opts.webhookUrl()
       if (url) {
         await post(url, { type, message, at: at.toISOString() }).catch((err: unknown) =>

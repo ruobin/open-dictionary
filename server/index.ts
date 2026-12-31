@@ -5,11 +5,13 @@ import {
   LLM_DAILY_BUDGET_PER_IP,
   LLM_GLOBAL_DAILY_LIMIT,
   LLM_GLOBAL_HOURLY_LIMIT,
+  LLM_REQUIRE_ORIGIN,
   MERRIAM_WEBSTER_API_KEY,
   MONGODB_DB,
   MONGODB_URI,
   PORT,
 } from './config'
+import { alertService } from './alerts'
 import { connectMongo } from './db'
 import { createLlmProviderFromEnv } from './providers/llm'
 import { createLlmService } from './llm/service'
@@ -60,8 +62,18 @@ if (MONGODB_URI) {
   )
   console.log(
     `[abuse-guard] system=${LLM_GLOBAL_HOURLY_LIMIT}/hr ${LLM_GLOBAL_DAILY_LIMIT}/day ` +
-      `perIp=${LLM_DAILY_BUDGET_PER_IP}/24h anon=${LLM_ANON_DAILY_BUDGET_PER_IP}/24h bots=${LLM_BLOCK_BOTS ? 'block' : 'allow'}`
+      `perIp=${LLM_DAILY_BUDGET_PER_IP}/24h anon=${LLM_ANON_DAILY_BUDGET_PER_IP}/24h ` +
+      `bots=${LLM_BLOCK_BOTS ? 'block' : 'allow'} originGuard=${LLM_REQUIRE_ORIGIN ? 'on' : 'off'}`
   )
+  {
+    const a = alertService.status()
+    console.log(
+      `[alerts] email=${a.emailConfigured ? `${a.transport}(${a.recipients.length})` : 'off'} ` +
+        `webhook=${a.webhookConfigured ? 'on' : 'off'} ` +
+        `anomaly=${a.thresholds.uniqueAnonIps}ips/${a.thresholds.refusals}refusals/${a.thresholds.windowMin}m ` +
+        `autoPause=${a.thresholds.anonPauseMin}m`
+    )
+  }
 }
 
 const app = createApp({

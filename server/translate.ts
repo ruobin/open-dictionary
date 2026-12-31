@@ -23,15 +23,18 @@ import {
 import { buildEntryCreator, classifyChannel, recordActivity } from './activityLog'
 import {
   clientIp,
-  isOverLlmBudget,
+  isAnonGuardTriggered,
   llmGuard,
   recordLlmSpend,
+  refuseAnonAutoPaused,
+  refuseMissingOrigin,
   refuseOverBudget,
   systemLlmLimiter,
   SystemLlmLimitError,
   type SystemLlmLimiter,
   type SystemLlmReservation,
 } from './abuseGuard'
+import { alertService } from './alerts'
 import type { UsageService } from './usage'
 import { MeterError, QuotaDeniedError, type Ticket } from './usage/meter'
 import { sendMeterError } from './usage/http'
@@ -613,7 +616,9 @@ async function doTranslate(
       }
     } catch (err) {
       const e = err as Error & { code?: string; status?: number }
-      recordLlmError(llm.id, e?.code ?? e?.name ?? 'unknown')
+      const errCode = e?.code ?? e?.name ?? 'unknown'
+      recordLlmError(llm.id, errCode)
+      alertService.recordLlmProviderError(llm.id, errCode)
       recordDictFallbackUsed()
       console.warn(
         `[translate] LLM tier failed (${e?.name || 'Error'}${e?.code ? `/${e.code}` : ''}${
@@ -695,7 +700,18 @@ function logAndRecord(
     userAgent: req.get('user-agent'),
     origin: req.get('origin'),
   })
-  if (outcome.tier === 'llm' && paidCall) recordLlmSpend(req, res)
+  if (outcome.tier === 'llm' && paidCall) {
+    recordLlmSpend(req, res)
+    const { principal } = identityOf(req, res)
+    if (principal.kind === 'anon') {
+      alertService.recordAnonLlmEvent({
+        ip: principal.ip,
+        ipKey: principal.ipKey,
+        ua: req.get('user-agent'),
+        outcome: 'llm',
+      })
+    }
+  }
 }
 
 function entryCreatorFromReq(req: Request, res: Response): EntryCreator {
@@ -825,11 +841,11 @@ export function createTranslateRouter(
         const lookup = parseLookup(req, res)
         if (!lookup) return
         const usageEnforcing = usage?.settings().enforcement === 'on'
-        if (
-          isOverLlmBudget(res, usageEnforcing) &&
-          refuseOverBudget(res, !(await canServeWithoutLlm(lookup, cache)), usageEnforcing)
-        ) {
-          return
+        if (isAnonGuardTriggered(res, usageEnforcing)) {
+          const needsLlm = !(await canServeWithoutLlm(lookup, cache))
+          if (refuseMissingOrigin(req, res, needsLlm)) return
+          if (refuseAnonAutoPaused(req, res, needsLlm)) return
+          if (refuseOverBudget(res, needsLlm, usageEnforcing, req)) return
         }
 
         const metered = meterFor(req, res, lookup, usage, systemLimiter)
@@ -850,6 +866,20 @@ export function createTranslateRouter(
         if (chargedTicket(ticket, outcome)) res.setHeader('X-Generation', 'charged')
         res.json(outcome.entries)
       } catch (err) {
+        if (err instanceof SystemLlmLimitError) {
+          alertService.recordSystemLimitHit(err)
+        } else if (err instanceof QuotaDeniedError) {
+          const { principal } = identityOf(req, res)
+          if (principal.kind === 'anon') {
+            alertService.recordAnonLlmEvent({
+              ip: principal.ip,
+              ipKey: principal.ipKey,
+              ua: req.get('user-agent'),
+              outcome: 'refused',
+              reason: err.reason,
+            })
+          }
+        }
         if (sendMeterError(res, err)) return
         if ((err as { code?: string })?.code === 'not_found') {
           res.status(404).json({ error: 'not_found' })
@@ -886,11 +916,11 @@ export function createTranslateRouter(
       const lookup = parseLookup(req, res)
       if (!lookup) return
       const usageEnforcing = usage?.settings().enforcement === 'on'
-      if (
-        isOverLlmBudget(res, usageEnforcing) &&
-        refuseOverBudget(res, !(await canServeWithoutLlm(lookup, cache)), usageEnforcing)
-      ) {
-        return
+      if (isAnonGuardTriggered(res, usageEnforcing)) {
+        const needsLlm = !(await canServeWithoutLlm(lookup, cache))
+        if (refuseMissingOrigin(req, res, needsLlm)) return
+        if (refuseAnonAutoPaused(req, res, needsLlm)) return
+        if (refuseOverBudget(res, needsLlm, usageEnforcing, req)) return
       }
 
       let closed = false
@@ -944,6 +974,20 @@ export function createTranslateRouter(
           send('done', outcome.entries)
         }
       } catch (err) {
+        if (err instanceof SystemLlmLimitError) {
+          alertService.recordSystemLimitHit(err)
+        } else if (err instanceof QuotaDeniedError) {
+          const { principal } = identityOf(req, res)
+          if (principal.kind === 'anon') {
+            alertService.recordAnonLlmEvent({
+              ip: principal.ip,
+              ipKey: principal.ipKey,
+              ua: req.get('user-agent'),
+              outcome: 'refused',
+              reason: err.reason,
+            })
+          }
+        }
         if (!streaming && !closed && sendMeterError(res, err)) return
         if (err instanceof MeterError) {
           send(

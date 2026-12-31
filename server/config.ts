@@ -76,6 +76,39 @@ export const LLM_GLOBAL_DAILY_LIMIT =
 // Refuse self-identified crawlers/scripts (GPTBot, curl, python-requests, …)
 // on LLM-backed routes. Set to 0/false to allow them.
 export const LLM_BLOCK_BOTS = !/^(0|false|no|off)$/i.test(process.env.LLM_BLOCK_BOTS ?? '1')
+// Require a valid browser Origin/Referer (or Sec-Fetch-Site: same-origin) on
+// anonymous cache-miss LLM calls, blocking direct script/API scrapers while
+// keeping cached lookups, signed-in callers, and the Chrome extension working.
+// Defaults to on in production, off in dev/test.
+export const LLM_REQUIRE_ORIGIN =
+  process.env.LLM_REQUIRE_ORIGIN !== undefined
+    ? !/^(0|false|no|off)$/i.test(process.env.LLM_REQUIRE_ORIGIN)
+    : IS_PROD
+
+// --- Abnormal activity detection & email alerts (server/alerts.ts) ---
+export const ABUSE_ANOMALY_WINDOW_MIN = envNumber('ABUSE_ANOMALY_WINDOW_MIN', 5, { min: 1, max: 60, integer: true })
+export const ABUSE_ANOMALY_UNIQUE_IPS = envNumber('ABUSE_ANOMALY_UNIQUE_IPS', 25, { max: 100_000, integer: true })
+export const ABUSE_ANOMALY_REFUSALS = envNumber('ABUSE_ANOMALY_REFUSALS', 50, { max: 100_000, integer: true })
+export const ABUSE_ANOMALY_LLM_ERRORS = envNumber('ABUSE_ANOMALY_LLM_ERRORS', 10, { max: 100_000, integer: true })
+export const ABUSE_ANON_PAUSE_MINUTES = envNumber('ABUSE_ANON_PAUSE_MINUTES', 30, { max: 1_440, integer: true })
+export const ALERT_COOLDOWN_MINUTES = envNumber('ALERT_COOLDOWN_MINUTES', 30, { min: 1, max: 1_440, integer: true })
+/** Comma-separated email addresses to notify on abnormal activity or budget events. */
+export const ALERT_EMAIL_TO = (process.env.ALERT_EMAIL_TO ?? '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean)
+export const ALERT_EMAIL_FROM = process.env.ALERT_EMAIL_FROM?.trim() || undefined
+/** Optional Resend API key (HTTPS — works even when outbound SMTP ports are blocked). */
+export const RESEND_API_KEY = process.env.RESEND_API_KEY?.trim() || undefined
+/** Optional SMTP settings (e.g. Gmail App Password, Fastmail, Brevo). */
+export const SMTP_HOST = process.env.SMTP_HOST?.trim() || undefined
+export const SMTP_PORT = envNumber('SMTP_PORT', 587, { min: 1, max: 65535, integer: true })
+export const SMTP_SECURE =
+  process.env.SMTP_SECURE !== undefined
+    ? /^(1|true|yes|on)$/i.test(process.env.SMTP_SECURE)
+    : SMTP_PORT === 465
+export const SMTP_USER = process.env.SMTP_USER?.trim() || undefined
+export const SMTP_PASS = process.env.SMTP_PASS?.trim() || undefined
 
 // --- LLM usage tiers & quotas (docs/design-llm-usage-quotas.md §9) ---
 // Env sets the defaults; values saved in Admin → Usage override them.
