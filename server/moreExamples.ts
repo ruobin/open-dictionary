@@ -145,7 +145,7 @@ export function createMoreExamplesRouter(options: MoreExamplesRouterOptions = {}
           }
         }
 
-        if (refuseOverBudget(res, true)) return
+        if (refuseOverBudget(res, true, usage?.settings().enforcement === 'on')) return
 
         // Before anything is charged or generated: the definition must name a
         // real sense of this word, and the prompt gets the server's copy of it.
@@ -204,7 +204,7 @@ export function createMoreExamplesRouter(options: MoreExamplesRouterOptions = {}
         )
         charged = result.examples.length > 0
 
-        if (principal.kind !== 'owner') recordLlmSpend(req)
+        if (principal.kind !== 'owner') recordLlmSpend(req, res)
 
         if (col) {
           await col

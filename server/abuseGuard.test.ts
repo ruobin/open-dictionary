@@ -1,5 +1,17 @@
-import { describe, expect, it } from 'vitest'
-import { ClientBlocklist, LlmBudget, isCrawlerUserAgent, normalizeIp, parseBlockTarget } from './abuseGuard'
+import { describe, expect, it, vi } from 'vitest'
+import type { Request, Response } from 'express'
+import {
+  ClientBlocklist,
+  LlmBudget,
+  anonLlmBudget,
+  isCrawlerUserAgent,
+  isOverLlmBudget,
+  llmGuard,
+  normalizeIp,
+  parseBlockTarget,
+  recordLlmSpend,
+  refuseOverBudget,
+} from './abuseGuard'
 import { flagsFor } from './admin/clients'
 
 const HOUR = 3_600_000
@@ -113,5 +125,76 @@ describe('flagsFor', () => {
     expect(flagsFor({ ...base, budgetUsed: 150 }, 300)).toEqual(['near-budget'])
     expect(flagsFor({ ...base, total: 500, perHour: 80 }, 300)).toEqual(['high-rate'])
     expect(flagsFor({ ...base, blocked: true, budgetUsed: 999 }, 0)).toEqual(['blocked'])
+  })
+})
+
+describe('anonymous abuse-guard backstop', () => {
+  function fakeReqRes(ip: string, principal?: { kind: string; ipKey?: string }): { req: Request; res: Response } {
+    const req = {
+      ip,
+      get: () => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+    } as unknown as Request
+    const res = {
+      locals: principal ? { usageIdentity: { principal } } : {},
+      setHeader: vi.fn(),
+      status: vi.fn().mockReturnThis(),
+      json: vi.fn(),
+    } as unknown as Response
+    return { req, res }
+  }
+
+  it('caps anonymous callers at 5 paid calls/24h per IP (/64) when usage enforcement is not on', () => {
+    const ip = '198.51.100.42'
+    const principal = { kind: 'anon', ipKey: ip }
+    for (let i = 0; i < 5; i++) {
+      const { req, res } = fakeReqRes(ip, principal)
+      const next = vi.fn()
+      llmGuard(req, res, next)
+      expect(next).toHaveBeenCalledTimes(1)
+      expect(isOverLlmBudget(res, false)).toBe(false)
+      recordLlmSpend(req, res)
+    }
+
+    const { req, res } = fakeReqRes(ip, principal)
+    llmGuard(req, res, vi.fn())
+    expect(isOverLlmBudget(res, false)).toBe(true)
+    expect(refuseOverBudget(res, true, false)).toBe(true)
+    expect(res.status).toHaveBeenCalledWith(429)
+    expect(res.json).toHaveBeenCalledWith({ error: 'rate_limited', reason: 'daily_llm_budget' })
+
+    // When usage enforcement is on, refuseOverBudget defers anonymous denials to the usage meter.
+    const { req: req2, res: res2 } = fakeReqRes(ip, principal)
+    llmGuard(req2, res2, vi.fn())
+    expect(isOverLlmBudget(res2, true)).toBe(false)
+    expect(refuseOverBudget(res2, true, true)).toBe(false)
+  })
+
+  it('does not apply the anonymous cap to signed-in users or the owner', () => {
+    const ip = '198.51.100.43'
+    // Exhaust the anonymous cap on this IP first.
+    for (let i = 0; i < anonLlmBudget.limit; i++) {
+      const { req, res } = fakeReqRes(ip, { kind: 'anon', ipKey: ip })
+      recordLlmSpend(req, res)
+    }
+
+    const signedIn = fakeReqRes(ip, { kind: 'user', ipKey: ip })
+    llmGuard(signedIn.req, signedIn.res, vi.fn())
+    expect(isOverLlmBudget(signedIn.res, false)).toBe(false)
+    expect(refuseOverBudget(signedIn.res, true, false)).toBe(false)
+
+    const owner = fakeReqRes(ip, { kind: 'owner', ipKey: ip })
+    llmGuard(owner.req, owner.res, vi.fn())
+    expect(isOverLlmBudget(owner.res, false)).toBe(false)
+  })
+
+  it('groups anonymous IPv6 callers by principal.ipKey (/64)', () => {
+    const ipKey = '2001:db8:abcd:1::/64'
+    for (let i = 0; i < anonLlmBudget.limit; i++) {
+      const { req, res } = fakeReqRes(`2001:db8:abcd:1::${i + 1}`, { kind: 'anon', ipKey })
+      recordLlmSpend(req, res)
+    }
+    const next = fakeReqRes('2001:db8:abcd:1::999', { kind: 'anon', ipKey })
+    llmGuard(next.req, next.res, vi.fn())
+    expect(isOverLlmBudget(next.res, false)).toBe(true)
   })
 })

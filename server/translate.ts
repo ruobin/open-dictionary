@@ -21,7 +21,7 @@ import {
   recordOutcome,
 } from './metrics'
 import { buildEntryCreator, classifyChannel, recordActivity } from './activityLog'
-import { clientIp, llmGuard, recordLlmSpend, refuseOverBudget } from './abuseGuard'
+import { clientIp, isOverLlmBudget, llmGuard, recordLlmSpend, refuseOverBudget } from './abuseGuard'
 import type { UsageService } from './usage'
 import { MeterError, QuotaDeniedError, type Ticket } from './usage/meter'
 import { sendMeterError } from './usage/http'
@@ -652,6 +652,7 @@ function parseLookup(req: Request, res: Response): ParsedLookup | null {
 
 function logAndRecord(
   req: Request,
+  res: Response,
   lookup: ParsedLookup,
   outcome: TranslateOutcome,
   latencyMs: number,
@@ -684,7 +685,7 @@ function logAndRecord(
     userAgent: req.get('user-agent'),
     origin: req.get('origin'),
   })
-  if (outcome.tier === 'llm' && paidCall) recordLlmSpend(req)
+  if (outcome.tier === 'llm' && paidCall) recordLlmSpend(req, res)
 }
 
 function entryCreatorFromReq(req: Request, res: Response): EntryCreator {
@@ -771,7 +772,13 @@ export function createTranslateRouter(
       try {
         const lookup = parseLookup(req, res)
         if (!lookup) return
-        if (res.locals.llmBudgetExceeded && refuseOverBudget(res, !(await canServeWithoutLlm(lookup, cache)))) return
+        const usageEnforcing = usage?.settings().enforcement === 'on'
+        if (
+          isOverLlmBudget(res, usageEnforcing) &&
+          refuseOverBudget(res, !(await canServeWithoutLlm(lookup, cache)), usageEnforcing)
+        ) {
+          return
+        }
 
         const metered = meterFor(req, res, lookup, usage)
         const started = Date.now()
@@ -787,7 +794,7 @@ export function createTranslateRouter(
         }
 
         const ticket = metered.ticket()
-        logAndRecord(req, lookup, outcome, latencyMs, {}, paidCallOf(req, res, usage, ticket))
+        logAndRecord(req, res, lookup, outcome, latencyMs, {}, paidCallOf(req, res, usage, ticket))
         if (chargedTicket(ticket, outcome)) res.setHeader('X-Generation', 'charged')
         res.json(outcome.entries)
       } catch (err) {
@@ -826,7 +833,13 @@ export function createTranslateRouter(
     async (req: Request, res: Response) => {
       const lookup = parseLookup(req, res)
       if (!lookup) return
-      if (res.locals.llmBudgetExceeded && refuseOverBudget(res, !(await canServeWithoutLlm(lookup, cache)))) return
+      const usageEnforcing = usage?.settings().enforcement === 'on'
+      if (
+        isOverLlmBudget(res, usageEnforcing) &&
+        refuseOverBudget(res, !(await canServeWithoutLlm(lookup, cache)), usageEnforcing)
+      ) {
+        return
+      }
 
       let closed = false
       let streaming = false
@@ -867,6 +880,7 @@ export function createTranslateRouter(
           const ticket = metered.ticket()
           logAndRecord(
             req,
+            res,
             lookup,
             outcome,
             latencyMs,

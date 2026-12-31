@@ -24,7 +24,7 @@ describe('usage settings', () => {
     vi.resetModules()
     const fresh = await import('./settings')
     expect(fresh.envUsageDefaults()).toMatchObject({
-      enforcement: 'shadow',
+      enforcement: 'on',
       freeTierEnabled: true,
       pacing: 'even',
       anonDailyPerIp: 5,

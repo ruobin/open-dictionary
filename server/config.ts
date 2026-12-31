@@ -59,6 +59,11 @@ export const MORE_EXAMPLES_RATE_LIMIT_RPM = Math.min(parseInt(process.env.MORE_E
 // misses get 429. 0 disables the cap.
 const parsedLlmBudget = parseInt(process.env.LLM_DAILY_BUDGET_PER_IP ?? '300', 10)
 export const LLM_DAILY_BUDGET_PER_IP = Number.isFinite(parsedLlmBudget) && parsedLlmBudget >= 0 ? parsedLlmBudget : 300
+// Separate rolling 24h cap for anonymous (unregistered) callers per IP (IPv6 /64),
+// acting as a hard in-memory backstop even when usage enforcement is off/shadow.
+const parsedAnonLlmBudget = parseInt(process.env.LLM_ANON_DAILY_BUDGET_PER_IP ?? '5', 10)
+export const LLM_ANON_DAILY_BUDGET_PER_IP =
+  Number.isFinite(parsedAnonLlmBudget) && parsedAnonLlmBudget >= 0 ? parsedAnonLlmBudget : 5
 // Refuse self-identified crawlers/scripts (GPTBot, curl, python-requests, …)
 // on LLM-backed routes. Set to 0/false to allow them.
 export const LLM_BLOCK_BOTS = !/^(0|false|no|off)$/i.test(process.env.LLM_BLOCK_BOTS ?? '1')
@@ -80,7 +85,7 @@ function envNumber(name: string, fallback: number, { min = 0, max = Number.MAX_S
   return n
 }
 /** `off`, `shadow` (count and record would-be denials, block nothing) or `on`. */
-export const USAGE_ENFORCEMENT = envEnum('USAGE_ENFORCEMENT', ['off', 'shadow', 'on'] as const, 'shadow')
+export const USAGE_ENFORCEMENT = envEnum('USAGE_ENFORCEMENT', ['off', 'shadow', 'on'] as const, 'on')
 /** Free budget per UTC day / month, in USD, for all free generations combined. */
 export const USAGE_FREE_TIER_DAILY_USD = envNumber('USAGE_FREE_TIER_DAILY_USD', 1, { max: 10_000 })
 export const USAGE_FREE_TIER_MONTHLY_USD = envNumber('USAGE_FREE_TIER_MONTHLY_USD', 5, { max: 100_000 })

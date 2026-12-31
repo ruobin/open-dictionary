@@ -2,7 +2,7 @@ import { BlockList, isIP } from 'node:net'
 import type { Request, Response, NextFunction } from 'express'
 import { getMongoDb } from './db'
 import { parseUserAgent } from './util/userAgent'
-import { LLM_BLOCK_BOTS, LLM_DAILY_BUDGET_PER_IP } from './config'
+import { LLM_ANON_DAILY_BUDGET_PER_IP, LLM_BLOCK_BOTS, LLM_DAILY_BUDGET_PER_IP } from './config'
 
 /**
  * LLM abuse guard. Per-minute rate limits alone don't cap daily token spend:
@@ -287,10 +287,25 @@ export class LlmBudget {
 }
 
 export const llmBudget = new LlmBudget(LLM_DAILY_BUDGET_PER_IP)
+export const anonLlmBudget = new LlmBudget(LLM_ANON_DAILY_BUDGET_PER_IP)
+
+interface GuardPrincipal {
+  kind?: string
+  ipKey?: string
+}
+
+function principalOf(res?: Response): GuardPrincipal | undefined {
+  return (res?.locals?.usageIdentity as { principal?: GuardPrincipal } | undefined)?.principal
+}
 
 /** Call once per paid LLM call (tier `llm`) served to `req`. */
-export function recordLlmSpend(req: Request): void {
-  llmBudget.record(clientIp(req))
+export function recordLlmSpend(req: Request, res?: Response): void {
+  const ip = clientIp(req)
+  llmBudget.record(ip)
+  const principal = principalOf(res)
+  if (!principal || principal.kind === 'anon') {
+    anonLlmBudget.record(principal?.ipKey ?? ip)
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -323,19 +338,31 @@ export function llmGuard(req: Request, res: Response, next: NextFunction): void 
   // The owner is exempt from everything but the blocklist
   // (docs/design-llm-usage-quotas.md §4.2). The identity comes from
   // server/usage/principal.ts `identify`, which runs before this guard.
-  const owner = (res.locals.usageIdentity as { principal?: { kind?: string } } | undefined)?.principal?.kind === 'owner'
+  const principal = principalOf(res)
+  const owner = principal?.kind === 'owner'
+  const anon = !principal || principal.kind === 'anon'
   if (!owner && LLM_BLOCK_BOTS && isCrawlerUserAgent(req.get('user-agent'))) {
     res.status(403).json({ error: 'forbidden' })
     return
   }
-  res.locals.llmBudgetExceeded = !owner && llmBudget.exceeded(clientIp(req))
+  const ip = clientIp(req)
+  res.locals.llmBudgetExceeded = !owner && llmBudget.exceeded(ip)
+  res.locals.anonLlmBudgetExceeded = anon && anonLlmBudget.exceeded(principal?.ipKey ?? ip)
   next()
+}
+
+/** True when this request has exceeded its rolling 24h abuse-guard budget.
+ *  When usage enforcement is `on`, anonymous denials are left to the usage
+ *  meter so callers get the richer `quota_exceeded` (`anon_daily`) response
+ *  and Admin → Usage overrides stay authoritative. */
+export function isOverLlmBudget(res: Response, usageEnforcing = false): boolean {
+  return Boolean(res.locals.llmBudgetExceeded) || (!usageEnforcing && Boolean(res.locals.anonLlmBudgetExceeded))
 }
 
 /** Sends the over-budget 429 and returns true when this request would need a
  *  paid LLM call but the client has used up its daily budget. */
-export function refuseOverBudget(res: Response, needsLlm: boolean): boolean {
-  if (!needsLlm || !res.locals.llmBudgetExceeded) return false
+export function refuseOverBudget(res: Response, needsLlm: boolean, usageEnforcing = false): boolean {
+  if (!needsLlm || !isOverLlmBudget(res, usageEnforcing)) return false
   res.setHeader('Retry-After', '3600')
   res.status(429).json({ error: 'rate_limited', reason: 'daily_llm_budget' })
   return true
